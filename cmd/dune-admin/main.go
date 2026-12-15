@@ -1013,7 +1013,15 @@ func immediateModeLabel() string {
 }
 
 func main() {
+	checkBrokers := flag.Bool("check-brokers", false, "Check configured AMQP login(s) without publishing or changing broker state")
 	flag.Parse()
+	if *checkBrokers {
+		if err := runBrokerLoginChecks(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "addr" {
 			addrFlagSet = true

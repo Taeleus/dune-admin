@@ -394,7 +394,14 @@ func buildMux() *http.ServeMux {
 	// the active server, not the cleared global loadedConfig.
 	if directorURL := activeServerCfg().DirectorURL; directorURL != "" {
 		if target, err := url.Parse(directorURL); err == nil {
-			mux.HandleFunc("/director/", newDirectorProxy(target, dialThroughExecutor))
+			legacyProxy := newDirectorProxy(target, dialThroughExecutor)
+			mux.HandleFunc("/director/", func(w http.ResponseWriter, r *http.Request) {
+				if amp, ok := controlFromCtx(r).(*ampControl); ok && amp.isAMP3() {
+					serveAMP3Director(w, r, amp, executorFromCtx(r))
+					return
+				}
+				legacyProxy.ServeHTTP(w, r)
+			})
 			componentLog("server").Info().Str("director_url", directorURL).Msg("proxying /director/")
 		}
 	}

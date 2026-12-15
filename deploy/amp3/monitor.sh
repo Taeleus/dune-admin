@@ -2,9 +2,9 @@
 # Install root-owned as /usr/local/libexec/dune-admin-amp3-monitor.
 # Run as the AMP service account, never root. No arbitrary commands or paths.
 set -eu
-export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 PATH=/usr/bin:/bin
 export PATH
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 [ "$(id -u)" -ne 0 ] || exit 1
 selector=$(cat /etc/dune-admin/amp3-shard)
 [ "$#" -ge 2 ] || exit 2
@@ -33,6 +33,10 @@ case "$1" in
     pid)
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{.State.Pid}}' "$selector"
+        ;;
+    datastore)
+        [ "$#" -eq 1 ] || exit 2
+        exec /usr/bin/podman inspect --format '{{range .Mounts}}{{if eq .Destination "/amp"}}{{.Source}}/duneawakening{{println}}{{else if eq .Destination "/amp/duneawakening"}}{{.Source}}{{println}}{{end}}{{end}}' "$selector"
         ;;
     processes)
         [ "$#" -eq 1 ] || exit 2

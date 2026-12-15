@@ -55,9 +55,13 @@ case "$1" in
         case "$action" in
             broker-teleport)
                 [ "$#" -eq 7 ] && [ "$2" = game ] || exit 2
+                [ "$(cat /etc/dune-admin/amp3-shard)" != amp3-shard-auto ] || [ -n "$expected" ] || exit 1
                 # A host operator must provision the matching game command token.
                 # Never read a running service's secrets or use a default token.
-                [ -r /etc/dune-admin/amp3-command-token ] || {
+                token_file=/etc/dune-admin/amp3-command-token
+                [ -f "$token_file" ] && [ ! -L "$token_file" ] &&
+                    [ "$(stat -c '%u:%a' "$token_file")" = 0:640 ] &&
+                    [ -r "$token_file" ] || {
                     echo "AMP 3 teleport disabled: operator command token not configured" >&2
                     exit 1
                 }
@@ -70,6 +74,7 @@ case "$1" in
         # Use AMP's packaged Erlang and each broker's own runtime home.
         # Only these operations are available; callers cannot supply Erlang.
         broker_script='
+            set -eu
             m=/amp/duneawakening/extracted/mq
             action=$1
             broker=$2
@@ -109,7 +114,8 @@ case "$1" in
                     # Exact legacy game-command schema, with only validated fields.
                     # The game itself still validates its operator-configured token.
                     envelope=$(printf "%s" "{\"Version\":2,\"AuthToken\":\"$token\",\"MessageContent\":\"{\\\"ServerCommand\\\":\\\"$1\\\",\\\"PlayerId\\\":\\\"$2\\\",\\\"X\\\":$3,\\\"Y\\\":$4,\\\"Z\\\":$5}\"}" | base64 | tr -d "\n")
-                    msgid="dune-admin-teleport-$(date +%s)-$$"
+                    [ -n "$envelope" ] || exit 1
+                    msgid="dune-admin-teleport-$(date +%s)-$"
                     expr=$(printf '"'"'Outer = base64:decode(<<"%s">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), P = {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined, undefined, undefined, <<"%s">>, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).'"'"' "$envelope" "$msgid")
                     # Do not echo the expression or CLI error containing its payload.
                     if "$m/opt/rabbitmq/sbin/rabbitmqctl" -n rabbit-game@localhost -t 10 eval "$expr" >/dev/null 2>&1; then

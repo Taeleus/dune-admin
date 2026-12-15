@@ -1,0 +1,36 @@
+name: AMP 3 preview
+
+on:
+  push:
+    branches: [feature/amp3-support]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make fmt-check
+      - run: make vet
+      - run: make test-race
+      - run: make gosec
+      - name: Build with matching upstream frontend
+        run: |
+          curl -fsSL -o /tmp/dune-admin-web-dist.tar.gz "https://github.com/Icehunter/dune-admin/releases/download/v$(cat VERSION)/dune-admin-web-dist.tar.gz"
+          tar -xzf /tmp/dune-admin-web-dist.tar.gz -C cmd/dune-admin
+          make go-embed
+          sha256sum bin/dune-admin > bin/dune-admin.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dune-admin-amp3-linux-amd64
+          path: |
+            bin/dune-admin
+            bin/dune-admin.sha256
+          if-no-files-found: error

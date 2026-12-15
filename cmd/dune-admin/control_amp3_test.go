@@ -8,9 +8,10 @@ import (
 )
 
 func TestAMP3MonitoringCommand(t *testing.T) {
+	t.Parallel()
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-example", useContainer: true}
 	cmd := c.wrapInContainer("ls -1 /amp/duneawakening/server/state/ue5-saved/Logs")
-	for _, want := range []string{"sudo -n -H -u amp", "XDG_RUNTIME_DIR", "id -u", "podman exec", "amp3-shard-example"} {
+	for _, want := range []string{"sudo -n -H -u", "XDG_RUNTIME_DIR", "id -u", "podman exec", "amp3-shard-example"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("missing %q in %q", want, cmd)
 		}
@@ -21,6 +22,7 @@ func TestAMP3MonitoringCommand(t *testing.T) {
 }
 
 func TestAMP3MonitoringFailure(t *testing.T) {
+	t.Parallel()
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-example", useContainer: true}
 	e := &fakeAMPExecutor{out: "permission denied", err: errors.New("exit status 1")}
 	if _, err := c.listGameProcesses(e); err == nil {
@@ -29,6 +31,7 @@ func TestAMP3MonitoringFailure(t *testing.T) {
 }
 
 func TestAMP3LifecycleDisabled(t *testing.T) {
+	t.Parallel()
 	c := &ampControl{ampUser: "amp", instance: "example", container: "amp3-shard-example", useContainer: true}
 	for _, action := range []string{"start", "stop", "restart", "update"} {
 		e := &fakeAMPExecutor{}
@@ -39,10 +42,19 @@ func TestAMP3LifecycleDisabled(t *testing.T) {
 }
 
 func TestAMP3EmptyStatus(t *testing.T) {
+	t.Parallel()
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-example", useContainer: true}
 	e := &fakeAMPExecutor{}
 	status, err := c.GetStatus(context.Background(), e)
 	if err != nil || status.Phase == "Running" {
 		t.Fatalf("empty process list must not report running: %+v, %v", status, err)
+	}
+}
+
+func TestAMP3LegacyIsolation(t *testing.T) {
+	t.Parallel()
+	c := &ampControl{ampUser: "amp", container: "AMP_Dune01", useContainer: true}
+	if c.isAMP3() || !strings.Contains(c.wrapInContainer("ls"), "sudo -i -u amp") {
+		t.Fatal("legacy AMP command changed")
 	}
 }

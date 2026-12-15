@@ -146,6 +146,9 @@ func (c *ampControl) GetStatus(ctx context.Context, exec Executor) (*Battlegroup
 			AgeSeconds: ages[p.pid],
 		}
 		if meta, ok := dirMeta[p.partition]; ok {
+			if c.isAMP3() {
+				row.Ready = meta.ready
+			}
 			row.Dimension = meta.dimension
 			row.Players = meta.players
 			row.PlayerHardCap = meta.playerHardCap
@@ -180,6 +183,7 @@ type partitionMeta struct {
 	players       int
 	playerHardCap int
 	queue         int
+	ready         bool
 }
 
 // fetchDirectorPartitions queries the Battlegroup Director's /v0/battlegroup
@@ -236,6 +240,7 @@ func collectPartitions(v any, out map[int]partitionMeta) {
 					players:       jsonInt(t["numPlayersInGame"]),
 					playerHardCap: effectivePlayerHardCap(t),
 					queue:         jsonInt(t["numPlayersInQueue"]),
+					ready:         directorPartitionReady(t, id),
 				}
 			}
 		}
@@ -247,6 +252,17 @@ func collectPartitions(v any, out map[int]partitionMeta) {
 			collectPartitions(child, out)
 		}
 	}
+}
+
+// directorPartitionReady requires an explicit ready report for this partition.
+func directorPartitionReady(node map[string]any, partitionID int) bool {
+	state, ok := node["lastServerState"].(map[string]any)
+	if !ok {
+		return false
+	}
+	id, valid := jsonPartitionID(state["partitionId"])
+	ready, _ := state["ready"].(bool)
+	return valid && id == partitionID && ready
 }
 
 // jsonPartitionID extracts a partition ID from a decoded JSON number, reporting
@@ -1310,6 +1326,17 @@ func (c *ampControl) directorConfigPath(exec Executor) (string, error) {
 }
 
 func (c *ampControl) readDirectorConfig(exec Executor) (string, string, error) {
+	if c.isAMP3() {
+		path := "/amp/duneawakening/server/state/director_config.ini"
+		out, err := exec.Exec(c.amp3MonitorCommand("director-config"))
+		if err != nil {
+			return path, "", fmt.Errorf("read AMP 3 director config: %w", err)
+		}
+		if strings.TrimSpace(out) == "" {
+			return path, "", fmt.Errorf("AMP 3 director config empty or unreadable")
+		}
+		return path, out, nil
+	}
 	path, err := c.directorConfigPath(exec)
 	if err != nil {
 		return "", "", err

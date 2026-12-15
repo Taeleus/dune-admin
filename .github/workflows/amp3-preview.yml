@@ -21,6 +21,8 @@ jobs:
         run: |
           sh -n deploy/amp3/monitor.sh
           sh -n deploy/amp3/namespace.sh
+      - name: Test AMP 3 recovery and datastore selection
+        run: python3 .github/scripts/test-amp3-recovery.py
       - run: make fmt-check
       - run: make vet
       - run: make test-race

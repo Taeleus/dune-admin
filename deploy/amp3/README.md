@@ -25,8 +25,10 @@ No public port or database configuration changes are required.
 
 ## Install the helpers
 
-Run from a trusted checkout of the preview branch on the AMP host. Replace
-the example dashboard username and shard selector if necessary.
+Run from a trusted checkout of the preview branch on the AMP host, or from the
+root of the extracted preview archive. The commands below use the checkout
+layout (`deploy/amp3/`); use `amp3/` instead for the packaged artifact.
+Replace the example dashboard username and shard selector if necessary.
 
 ```sh
 sudo install -d -m 0755 /usr/local/libexec /etc/dune-admin
@@ -64,9 +66,8 @@ if none are returned, inspect the configured AMP datastore separately.
 ## Install a verified preview binary
 
 Download the artifact for the intended successful Actions run, extract it
-and verify its included SHA-256 checksum. The checksum lists
-`bin/dune-admin`; if extraction flattens the directory, create a temporary
-`bin` directory and put the binary there before checking.
+and run `sha256sum -c SHA256SUMS` from the archive root. The archive contains
+the binary and matching deployment helpers.
 
 Stop the dashboard only, not the game. Back up its binary, data directory,
 launcher, proxy helper and systemd definitions before replacing them. For

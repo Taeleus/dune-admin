@@ -140,7 +140,7 @@ func (c *ampControl) GetStatus(ctx context.Context, exec Executor) (*Battlegroup
 			Map:        p.mapName,
 			Partition:  p.partition,
 			Phase:      "Running",
-			Ready:      true,
+			Ready:      !c.isAMP3(),
 			Players:    0,
 			Port:       p.port,
 			AgeSeconds: ages[p.pid],
@@ -797,14 +797,21 @@ func (c *ampControl) wrapInContainer(remoteCmd string) string {
 	return fmt.Sprintf("sudo -i -u %s sh -c %s", c.ampUser, shellQuote(remoteCmd))
 }
 
+func (c *ampControl) monitorLogPath() string {
+	if c.logPath == "" && c.isAMP3() {
+		return c.ampDataRoot() + "/server/state/ue5-saved/Logs"
+	}
+	return c.logPath
+}
+
 func (c *ampControl) ListLogSources(_ context.Context, exec Executor) ([]LogSource, error) {
-	if c.logPath == "" {
+	if c.monitorLogPath() == "" {
 		return nil, fmt.Errorf("amp control requires amp_log_path to be set")
 	}
 	if c.useContainer && c.container == "" {
 		return nil, fmt.Errorf("amp control in container mode requires amp_container to be set")
 	}
-	logPath := c.logPath
+	logPath := c.monitorLogPath()
 	if c.isAMP3() {
 		logPath = shellQuote(logPath)
 	}
@@ -837,7 +844,7 @@ func (c *ampControl) StreamLog(_ context.Context, exec Executor, _, name string)
 	if !ampLogFileNameRe.MatchString(name) {
 		return nil, func() {}, fmt.Errorf("invalid log file name %q", name)
 	}
-	target := c.logPath + "/" + name
+	target := c.monitorLogPath() + "/" + name
 	if c.isAMP3() {
 		target = shellQuote(target)
 	}
@@ -848,6 +855,9 @@ func (c *ampControl) StreamLog(_ context.Context, exec Executor, _, name string)
 // ── JWT capture ───────────────────────────────────────────────────────────────
 
 func (c *ampControl) CaptureJWT(_ context.Context, exec Executor) (string, string, error) {
+	if c.isAMP3() {
+		return "", "", c.amp3ManagedError()
+	}
 	out, err := exec.Exec(`ps aux 2>/dev/null | grep DuneSandboxServer | grep -oP 'ServiceAuthToken=\K[^ ]+' | head -1`)
 	if err != nil || strings.TrimSpace(out) == "" {
 		return "", "", fmt.Errorf("could not find ServiceAuthToken in process args (game server not running?)")
@@ -879,6 +889,9 @@ const defaultAmpDataRoot = "/AMP/duneawakening"
 func (c *ampControl) ampDataRoot() string {
 	if c.dataRoot != "" {
 		return c.dataRoot
+	}
+	if c.isAMP3() {
+		return "/amp/duneawakening"
 	}
 	return defaultAmpDataRoot
 }
@@ -976,6 +989,9 @@ func (c *ampControl) writeServerSettings(_ context.Context, exec Executor, updat
 // next game restart. Implements serverSettingsReader. All fields go out in one
 // call; a field AMP doesn't return is left out of the result.
 func (c *ampControl) readServerSettings(_ context.Context, exec Executor, fields []string) (map[string]string, error) {
+	if c.isAMP3() {
+		return nil, c.amp3ManagedError()
+	}
 	if len(fields) == 0 {
 		return map[string]string{}, nil
 	}

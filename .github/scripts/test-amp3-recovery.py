@@ -169,6 +169,7 @@ esac
 
     def test_teleport_is_opt_in_and_payload_is_fixed(self):
         self.stub("id", "echo 999")
+        self.stub("stat", "echo 0:640")
         self.stub("podman", 'test "$1" = exec || exit 1; shift; if [ "$1" = -i ]; then shift; fi; shift; exec "$@"')
         (self.config / "amp3-shard").write_text("amp3-shard-test\n")
         world = self.root / "world"

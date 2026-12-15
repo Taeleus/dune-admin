@@ -10,8 +10,8 @@ import (
 func TestAMP3MonitoringCommand(t *testing.T) {
 	t.Parallel()
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-example", useContainer: true}
-	cmd := c.wrapInContainer("ls -1 /amp/duneawakening/server/state/ue5-saved/Logs")
-	for _, want := range []string{"sudo -n -H -u", "XDG_RUNTIME_DIR", "id -u", "podman exec", "amp3-shard-example"} {
+	cmd := c.amp3MonitorCommand("logs")
+	for _, want := range []string{"sudo -n -H -u", "/usr/local/libexec/dune-admin-amp3-monitor", "amp3-shard-example", "logs"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("missing %q in %q", want, cmd)
 		}
@@ -56,5 +56,25 @@ func TestAMP3LegacyIsolation(t *testing.T) {
 	c := &ampControl{ampUser: "amp", container: "AMP_Dune01", useContainer: true}
 	if c.isAMP3() || !strings.Contains(c.wrapInContainer("ls"), "sudo -i -u amp") {
 		t.Fatal("legacy AMP command changed")
+	}
+}
+
+func TestAMP3MonitorAutoSelector(t *testing.T) {
+	t.Parallel()
+	c := &ampControl{ampUser: "amp", container: "amp3-shard-auto", useContainer: true}
+	e := &fakeAMPExecutor{out: "123 /srv/DuneSandboxServer-Linux-Shipping DuneSandbox Hagga -Port=7777 -PartitionIndex=3"}
+	procs, err := c.listGameProcesses(e)
+	if err != nil || len(procs) != 1 || !strings.Contains(e.cmd, "amp3-shard-auto") || !strings.Contains(e.cmd, "processes") {
+		t.Fatalf("auto discovery: %+v, %v, %s", procs, err, e.cmd)
+	}
+}
+
+func TestAMP3LogDiscovery(t *testing.T) {
+	t.Parallel()
+	c := &ampControl{ampUser: "amp", container: "amp3-shard-auto", useContainer: true}
+	e := &fakeAMPExecutor{out: "server.log\nignore.txt"}
+	logs, err := c.ListLogSources(context.Background(), e)
+	if err != nil || len(logs) != 1 || logs[0].Name != "server.log" || !strings.Contains(e.cmd, "logs") {
+		t.Fatalf("logs: %+v, %v, %s", logs, err, e.cmd)
 	}
 }

@@ -180,7 +180,13 @@ func handleGetDirectorConfig(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("could not read director config"), http.StatusInternalServerError)
 		return
 	}
-	jsonOK(w, map[string]any{"path": path, "sections": parseDirectorINI(content)})
+	sections := parseDirectorINI(content)
+	if amp, ok := ctrl.(*ampControl); ok && amp.isAMP3() {
+		for i := range sections {
+			sections[i].ReadOnly = true
+		}
+	}
+	jsonOK(w, map[string]any{"path": path, "sections": sections})
 }
 
 // @Summary Update the Battlegroup Director config (AMP only)
@@ -202,6 +208,10 @@ func handleUpdateDirectorConfig(w http.ResponseWriter, r *http.Request) {
 	store, ok := resolveDirectorStore(ctrl)
 	if !ok {
 		jsonErr(w, fmt.Errorf("director config is only available on the AMP control plane"), http.StatusNotImplemented)
+		return
+	}
+	if amp, ok := ctrl.(*ampControl); ok && amp.isAMP3() {
+		jsonErr(w, amp.amp3ManagedError(), http.StatusNotImplemented)
 		return
 	}
 	var body struct {

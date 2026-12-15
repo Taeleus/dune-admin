@@ -671,6 +671,13 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/reconnect [post]
 func handleReconnect(w http.ResponseWriter, r *http.Request) {
+	if active := globalRegistry.Active(); active != nil && active.Cfg.ID > 0 {
+		if amp, ok := active.Control.(*ampControl); ok && amp.isAMP3() {
+			r.SetPathValue("id", active.ID)
+			handleReconnectServer(w, r)
+			return
+		}
+	}
 	if globalDB != nil {
 		globalDB.Close()
 		globalDB = nil

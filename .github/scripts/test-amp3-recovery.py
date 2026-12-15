@@ -1,0 +1,133 @@
+"""Exercise the deployment scripts without root, Podman or a live game."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2] / "deploy" / "amp3"
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "actions"
+        self.config = self.root / "etc"
+        self.config.mkdir()
+        (self.config / "amp3-shard").write_text("amp3-shard-auto\n")
+        for pid, ns in [(100, "new"), (200, "new"), (201, "old")]:
+            dest = self.root / "proc" / str(pid) / "ns"
+            dest.mkdir(parents=True)
+            target = self.root / ns
+            target.touch()
+            (dest / "net").symlink_to(target)
+        self.env = dict(os.environ, LOG=str(self.log), SHARD_PID="100",
+                        MAIN_PID="200", DASH_ACTIVE="yes",
+                        PROXY_ENABLED="yes", PROXY_ACTIVE="yes")
+        self.stub("id", 'echo 0')
+        self.stub("runuser", 'test -n "$SHARD_PID" && printf "%s\\n" "$SHARD_PID"')
+        self.stub("systemctl", r'''
+case "$1:$3" in
+    is-active:dune-admin.service) test "$DASH_ACTIVE" = yes ;;
+    is-active:dune-admin-proxy.service) test "$PROXY_ACTIVE" = yes ;;
+    is-enabled:dune-admin-proxy.service) test "$PROXY_ENABLED" = yes ;;
+    show:--value) printf '%s\n' "$MAIN_PID" ;;
+    restart:*|start:*) printf '%s\n' "$*" >> "$LOG" ;;
+    *) exit 99 ;;
+esac
+''')
+        self.script = self.copy_script("namespace.sh", {
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin": f"PATH={self.bin}:/usr/bin:/bin",
+            "/etc/dune-admin/": str(self.config) + "/",
+            "/proc/": str(self.root / "proc") + "/",
+        })
+
+    def stub(self, name, body):
+        p = self.bin / name
+        p.write_text("#!/bin/sh\n" + body + "\n")
+        p.chmod(0o755)
+
+    def copy_script(self, name, replacements):
+        text = (ROOT / name).read_text()
+        for old, new in replacements.items():
+            text = text.replace(old, new)
+        p = self.root / name
+        p.write_text(text)
+        return p
+
+    def recover(self, **changes):
+        self.env.update(changes)
+        result = subprocess.run(["sh", self.script, "recover"], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_healthy(self):
+        self.assertEqual(self.recover(), [])
+
+    def test_missing_shard(self):
+        self.assertEqual(self.recover(SHARD_PID=""), [])
+
+    def test_manual_dashboard_stop(self):
+        self.assertEqual(self.recover(DASH_ACTIVE="no", MAIN_PID="201"), [])
+
+    def test_recreated_shard(self):
+        self.assertEqual(self.recover(MAIN_PID="201"),
+                         ["restart dune-admin.service dune-admin-proxy.service"])
+
+    def test_recreated_shard_disabled_proxy(self):
+        self.assertEqual(self.recover(MAIN_PID="201", PROXY_ENABLED="no", PROXY_ACTIVE="no"),
+                         ["restart dune-admin.service"])
+
+    def test_failed_boot_dependency(self):
+        self.assertEqual(self.recover(PROXY_ACTIVE="no"),
+                         ["start dune-admin-proxy.service"])
+
+    def test_disabled_proxy_not_started(self):
+        self.assertEqual(self.recover(PROXY_ENABLED="no", PROXY_ACTIVE="no"), [])
+
+    def test_invalid_pid(self):
+        self.assertEqual(self.recover(SHARD_PID="bad"), [])
+
+    def test_pin_selects_persistent_world(self):
+        self.stub("id", "echo 999")
+        self.stub("podman", r'''
+case "$1" in
+    ps) printf '%s\n' amp3-shard-other amp3-shard-recreated ;;
+    inspect)
+        case "$3:$4" in
+            *Mounts*:amp3-shard-other) echo /other/duneawakening ;;
+            *Mounts*:amp3-shard-recreated) echo /world/duneawakening ;;
+            *State.Pid*:amp3-shard-other) echo 101 ;;
+            *State.Pid*:amp3-shard-recreated) echo 100 ;;
+            *) exit 1 ;;
+        esac ;;
+    exec) exit 0 ;;
+    *) exit 1 ;;
+esac
+''')
+        script = self.copy_script("monitor.sh", {
+            "PATH=/usr/bin:/bin": f"PATH={self.bin}:/usr/bin:/bin",
+            "/etc/dune-admin/": str(self.config) + "/",
+            "/usr/bin/podman": str(self.bin / "podman"),
+        })
+        pin = self.config / "amp3-datastore"
+        def query():
+            return subprocess.run(["sh", script, "amp3-shard-auto", "pid"],
+                                  capture_output=True, text=True, timeout=10)
+        pin.write_text("/world/duneawakening\n")
+        result = query()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "100")
+        pin.write_text("/missing/duneawakening\n")
+        self.assertNotEqual(query().returncode, 0)
+        pin.unlink()
+        self.assertNotEqual(query().returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

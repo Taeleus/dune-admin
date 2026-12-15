@@ -1077,6 +1077,11 @@ func run(ctx context.Context) error {
 	defer closeGlobalConnections()
 
 	connectAndPrimeTemplates(alreadyConnected)
+	if os.Getenv("DUNE_ADMIN_AMP3_REQUIRE_DB") == "1" {
+		if amp, ok := globalControl.(*ampControl); ok && amp.isAMP3() && globalDB == nil {
+			return fmt.Errorf("AMP 3 database not ready; service will retry")
+		}
+	}
 
 	// One-time copy of legacy Postgres dune.discord_links registrations into the
 	// SQLite discord_user_links store. Runs here (post-connect) because it needs

@@ -1,0 +1,169 @@
+# AMP 3 monitoring preview
+
+This is a Linux, rootless Podman monitoring integration for AMP 3 shard
+containers. It uses the existing AMP control-plane configuration in the
+dashboard. It does not implement the AMP 3 lifecycle API, modify broker
+permissions or generate privileged service tokens.
+
+Use an explicitly selected shard for multi-server installations. The
+`amp3-shard-auto` selector is only suitable for a host dedicated to one Dune
+shard: it fails on zero or multiple matching running containers, but is not
+a persistent world identity.
+
+## Prerequisites
+
+- AMP 3 and rootless Podman with a running Dune shard.
+- A separate unprivileged dashboard account (examples use `taeleus`).
+- Existing local dashboard and LAN-only proxy services, or equivalent.
+- A successful preview CI build for the exact commit being installed.
+- A verified backup of the dashboard's data, binary and service definitions.
+
+The helper assumes AMP's Dune container mounts the game under
+`/amp/duneawakening`, including the standard log directory.
+PostgreSQL and Director are accessed inside the shard network namespace.
+No public port or database configuration changes are required.
+
+## Install the helpers
+
+Run from a trusted checkout of the preview branch on the AMP host. Replace
+the example dashboard username and shard selector if necessary.
+
+```sh
+sudo install -d -m 0755 /usr/local/libexec /etc/dune-admin
+sudo install -o root -g root -m 0755 deploy/amp3/monitor.sh /usr/local/libexec/dune-admin-amp3-monitor
+sudo install -o root -g root -m 0755 deploy/amp3/namespace.sh /usr/local/libexec/dune-admin-amp3-namespace
+printf '%s\n' amp3-shard-auto | sudo tee /etc/dune-admin/amp3-shard >/dev/null
+sudo chown root:root /etc/dune-admin/amp3-shard
+sudo chmod 0644 /etc/dune-admin/amp3-shard
+sudo visudo -f /etc/sudoers.d/dune-admin-amp3
+```
+
+Add just the following rule (adjust the dashboard account if required):
+
+```text
+taeleus ALL=(amp) NOPASSWD: /usr/local/libexec/dune-admin-amp3-monitor *
+```
+
+The helper enforces the root-owned shard selector and a fixed read-only
+operation allowlist. Do not grant general passwordless Podman, env, sh,
+nsenter or the namespace helper to the dashboard user. Review existing
+sudoers entries separately; this rule does not revoke other grants.
+
+Validate without restarting anything:
+
+```sh
+sudo -u taeleus sudo -n -H -u amp /usr/local/libexec/dune-admin-amp3-monitor amp3-shard-auto processes
+sudo -u taeleus sudo -n -H -u amp /usr/local/libexec/dune-admin-amp3-monitor amp3-shard-auto logs
+sudo -u taeleus sudo -n -H -u amp /usr/local/libexec/dune-admin-amp3-monitor amp3-shard-auto datastore
+```
+
+For explicit selection, use the same exact container name in the selector
+file and all commands. The datastore command reports matching bind mounts;
+if none are returned, inspect the configured AMP datastore separately.
+
+## Install a verified preview binary
+
+Download the artifact for the intended successful Actions run, extract it
+and verify its included SHA-256 checksum. The checksum lists
+`bin/dune-admin`; if extraction flattens the directory, create a temporary
+`bin` directory and put the binary there before checking.
+
+Stop the dashboard only, not the game. Back up its binary, data directory,
+launcher, proxy helper and systemd definitions before replacing them. For
+the existing example installation, the dashboard data is under the
+dashboard user's home directory; confirm that path before backing it up.
+
+Install the new binary in the original executable location. In the
+existing root-owned dashboard launch script, use:
+
+```sh
+#!/bin/sh
+exec /usr/local/libexec/dune-admin-amp3-namespace launch taeleus /opt/dune-admin/dune-admin
+```
+
+In the existing root-owned proxy helper script, use:
+
+```sh
+#!/bin/sh
+exec /usr/local/libexec/dune-admin-amp3-namespace proxy
+```
+
+Keep the existing service restart policy, LAN bind address, working
+directory, and SSL_CERT_FILE environment setting. Both launch and proxy
+helpers are invoked by root-owned systemd services; the dashboard binary
+itself runs as the unprivileged account.
+
+Enable recovery:
+
+```sh
+sudo install -m 0644 deploy/amp3/dune-admin-amp3-recover.service /etc/systemd/system/
+sudo install -m 0644 deploy/amp3/dune-admin-amp3-recover.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart dune-admin.service dune-admin-proxy.service
+sudo systemctl enable --now dune-admin-amp3-recover.timer
+```
+
+The timer compares the dashboard's namespace with the selected shard and
+restarts only the dashboard if they differ. A stopped dashboard is not
+started by the recovery timer. This requires validation on a real AMP 3
+host; no game restart is performed by the timer.
+
+## Dashboard configuration
+
+Edit the saved server profile in the existing dashboard UI, not the old
+YAML file after its initial import.
+
+| Field | Example |
+| --- | --- |
+| Control | amp |
+| AMP user | amp |
+| Container mode | enabled |
+| Container name | amp3-shard-auto (or selected shard name) |
+| Runtime | podman |
+| Log path | blank or standard AMP 3 log directory |
+| Data root | /amp/duneawakening |
+| Database host/port | 127.0.0.1:15532 |
+| Director URL | http://127.0.0.1:11717 |
+| Game broker | amqps://127.0.0.1:5673 |
+| Admin broker | amqp://127.0.0.1:5672 |
+
+Preserve the existing DB credentials and schema. Endpoints are examples
+from the observed AMP 3 layout, not guarantees for all AMP installations.
+Explicit AMQP schemes override the legacy shared TLS option. TLS certificate
+and hostname verification remain enabled. AMP 3 monitoring uses the standard
+log directory inside the selected container; arbitrary log paths are not
+accepted by the helper.
+
+## Broker authentication
+
+The upstream direct AMQP notification publisher requires a valid broker
+username/password. The current preview does not assume that any AMP or
+Funcom service JWT is a supported credential, nor does it provision users
+in an HTTP-authenticated broker.
+
+Use a credential authorized for the target broker by the server operator.
+With that credential in the `BROKER_USER` and `BROKER_PASS` environment
+variables, the binary's new `-check-brokers` mode performs an AMQP login
+without publishing, consuming or altering queues. Run it in the game
+network namespace with the same certificate bundle as the service; use
+a shell timeout and explicit endpoint schemes. Test one endpoint at a
+time if the brokers have different credentials. Keep credentials out of
+command lines, logs and shell history.
+
+Until an actual authenticated connection succeeds, leave optional broker
+features unconfigured. Player counts in the dashboard also use PostgreSQL
+and Director metadata, so basic player monitoring does not require AMQP.
+
+## Validation and rollback
+
+Check server rows, logs, Director metadata and the Players page with a real
+player connected. Readiness remains conservative rather than equating a
+running process with a game-ready partition. Test namespace recovery
+during a planned AMP restart.
+
+If anything fails, return the saved profile to local mode, disable the
+recovery timer, stop the dashboard and restore its backed-up binary,
+data, launch scripts and service definitions. Reload systemd and restart
+the original dashboard and proxy. Do not restore the game database.
+
+Do not use the upstream self-updater on a custom preview installation.

@@ -15,18 +15,33 @@ case "$selector" in
     *) exit 2 ;;
 esac
 case "$selector" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
+# Optional root-owned datastore pin survives a shard name change without
+# accidentally attaching to another world on the same machine.
+expected=
+if [ -e /etc/dune-admin/amp3-datastore ]; then
+    expected=$(cat /etc/dune-admin/amp3-datastore)
+    case "$expected" in /*/duneawakening) ;; *) exit 2 ;; esac
+fi
+datastore_for() {
+    /usr/bin/podman inspect --format '{{range .Mounts}}{{if eq .Destination "/amp"}}{{.Source}}/duneawakening{{println}}{{else if eq .Destination "/amp/duneawakening"}}{{.Source}}{{println}}{{end}}{{end}}' "$1"
+}
+matches_datastore() {
+    [ -z "$expected" ] || [ "$(datastore_for "$1")" = "$expected" ]
+}
 if [ "$selector" = amp3-shard-auto ]; then
     names=$(/usr/bin/podman ps --format '{{.Names}}')
     found=
     for name in $names; do
         case "$name" in amp3-shard-*) ;; *) continue ;; esac
-        if /usr/bin/podman exec "$name" test -d /amp/duneawakening/server/state; then
+        if matches_datastore "$name" && /usr/bin/podman exec "$name" test -d /amp/duneawakening/server/state; then
             [ -z "$found" ] || { echo "Multiple Dune shards: configure an explicit shard" >&2; exit 1; }
             found=$name
         fi
     done
     [ -n "$found" ] || { echo "No running Dune shard found" >&2; exit 1; }
     selector=$found
+else
+    matches_datastore "$selector" || { echo "Selected shard datastore mismatch" >&2; exit 1; }
 fi
 root=/amp/duneawakening/server/state/ue5-saved/Logs
 case "$1" in
@@ -36,7 +51,7 @@ case "$1" in
         ;;
     datastore)
         [ "$#" -eq 1 ] || exit 2
-        exec /usr/bin/podman inspect --format '{{range .Mounts}}{{if eq .Destination "/amp"}}{{.Source}}/duneawakening{{println}}{{else if eq .Destination "/amp/duneawakening"}}{{.Source}}{{println}}{{end}}{{end}}' "$selector"
+        datastore_for "$selector"
         ;;
     director-asset)
         [ "$#" -eq 2 ] || exit 2

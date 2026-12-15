@@ -42,7 +42,7 @@ func TestAMP3LifecycleDisabled(t *testing.T) {
 }
 
 func TestAMP3EmptyStatus(t *testing.T) {
-	t.Parallel()
+	// GetStatus reads globalDB, so this test must run serially.
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-example", useContainer: true}
 	e := &fakeAMPExecutor{}
 	status, err := c.GetStatus(context.Background(), e)

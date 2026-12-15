@@ -128,6 +128,42 @@ esac
         pin.unlink()
         self.assertNotEqual(query().returncode, 0)
 
+    def test_broker_diagnostics_are_fixed_and_scoped(self):
+        self.stub("id", "echo 999")
+        self.stub("podman", 'test "$1" = exec || exit 1; shift 2; exec "$@"')
+        (self.config / "amp3-shard").write_text("amp3-shard-test\n")
+        world = self.root / "world"
+        mq = world / "extracted" / "mq"
+        (mq / "opt/erlang/lib/erlang/erts-fixture/bin").mkdir(parents=True)
+        cli = mq / "opt/rabbitmq/sbin"
+        cli.mkdir(parents=True)
+        for broker in ("game", "admin"):
+            (world / "runtime" / f"mq-{broker}-home").mkdir(parents=True)
+        for name in ("rabbitmqctl", "rabbitmq-diagnostics"):
+            p = cli / name
+            p.write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$HOME" "$ERL_EPMD_PORT" "$*"\n')
+            p.chmod(0o755)
+        script = self.copy_script("monitor.sh", {
+            "PATH=/usr/bin:/bin": f"PATH={self.bin}:/usr/bin:/bin",
+            "/etc/dune-admin/": str(self.config) + "/",
+            "/usr/bin/podman": str(self.bin / "podman"),
+            "/amp/duneawakening": str(world),
+        })
+        def query(*args):
+            return subprocess.run(["sh", script, "amp3-shard-test", *args],
+                                  capture_output=True, text=True, timeout=10)
+        for broker in ("game", "admin"):
+            for action, command in (("broker-ping", "ping"),
+                                    ("broker-exchanges", "list_exchanges name type")):
+                result = query(action, broker)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                home = world / "runtime" / f"mq-{broker}-home"
+                self.assertEqual(result.stdout.strip(),
+                                 f"{home}|4569|-n rabbit-{broker}@localhost -t 10 {command}")
+        for args in (("broker-ping", "other"), ("broker-ping", "game", "eval"),
+                     ("broker-exchanges", "../admin"), ("eval", "game")):
+            self.assertNotEqual(query(*args).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

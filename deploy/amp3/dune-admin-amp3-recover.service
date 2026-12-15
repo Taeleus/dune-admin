@@ -1,0 +1,7 @@
+[Unit]
+Description=Check Dune Admin AMP 3 network namespace
+After=dune-admin.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/dune-admin-amp3-namespace recover

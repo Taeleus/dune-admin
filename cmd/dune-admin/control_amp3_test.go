@@ -89,12 +89,7 @@ func TestAMP3DirectorReadiness(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &ampControl{ampUser: "amp", container: "amp3-shard-auto", useContainer: true, directorURL: srv.URL}
-	e := &fnExecutor{fn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, "processes") {
-			return psLineFor(123, "Overmap", 7783, 2) + "\n" + psLineFor(124, "Survival_1", 7784, 1), nil
-		}
-		return "", nil
-	}}
+	e := &fakeAMPExecutor{out: psLineFor(123, "Overmap", 7783, 2) + "\n" + psLineFor(124, "Survival_1", 7784, 1)}
 	st, err := c.GetStatus(context.Background(), e)
 	if err != nil || len(st.Servers) != 2 {
 		t.Fatalf("status: %+v, %v", st, err)

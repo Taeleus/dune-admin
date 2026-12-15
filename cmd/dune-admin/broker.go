@@ -81,3 +81,20 @@ func dialAMQP(addr, user, pass string, useTLS bool) (*amqp.Connection, error) {
 	}
 	return amqp.DialConfig("amqp://"+addr+"/", cfg)
 }
+
+// checkBrokerLogin performs only the AMQP handshake and closes the connection.
+// It does not declare queues, consume messages, publish, or change permissions.
+func checkBrokerLogin(label, addr, user, pass string, fallbackTLS bool) error {
+	if addr == "" {
+		return fmt.Errorf("%s: broker endpoint is required", label)
+	}
+	if user == "" || pass == "" {
+		return fmt.Errorf("%s: broker username and password are required", label)
+	}
+	conn, err := dialAMQP(addr, user, pass, fallbackTLS)
+	if err != nil {
+		return fmt.Errorf("%s: AMQP login failed: %w", label, err)
+	}
+	_ = conn.Close()
+	return nil
+}

@@ -98,3 +98,27 @@ func checkBrokerLogin(label, addr, user, pass string, fallbackTLS bool) error {
 	_ = conn.Close()
 	return nil
 }
+
+// runBrokerLoginChecks uses the CLI/env settings only, not the server registry.
+// An omitted endpoint is skipped so either broker can be tested independently.
+func runBrokerLoginChecks() error {
+	if brokerGameAddr == "" && brokerAdminAddr == "" {
+		return fmt.Errorf("set at least one broker endpoint")
+	}
+	for _, endpoint := range []struct {
+		label string
+		addr  string
+	}{
+		{"game", brokerGameAddr},
+		{"admin", brokerAdminAddr},
+	} {
+		if endpoint.addr == "" {
+			continue
+		}
+		if err := checkBrokerLogin(endpoint.label, endpoint.addr, brokerUser, brokerPass, brokerTLS); err != nil {
+			return err
+		}
+		fmt.Printf("%s: AMQP login succeeded\n", endpoint.label)
+	}
+	return nil
+}

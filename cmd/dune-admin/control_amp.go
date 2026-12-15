@@ -99,6 +99,16 @@ func (c *ampControl) pgLibPath() string {
 
 func (c *ampControl) Name() string { return "amp" }
 
+// AMP 3 uses shard containers and a non-login service account. Keep the
+// existing AMP 2 behavior for all other container names.
+func (c *ampControl) isAMP3() bool {
+	return c.useContainer && strings.HasPrefix(c.container, "amp3-shard-")
+}
+
+func (c *ampControl) amp3ManagedError() error {
+	return fmt.Errorf("AMP 3 owns this operation; use the AMP 3 panel")
+}
+
 // ── status & lifecycle ────────────────────────────────────────────────────────
 
 var (
@@ -150,10 +160,14 @@ func (c *ampControl) GetStatus(ctx context.Context, exec Executor) (*Battlegroup
 	if globalDB != nil {
 		dbPhase = "Connected"
 	}
+	phase := "Running"
+	if c.isAMP3() && len(procs) == 0 {
+		phase = "Stopped"
+	}
 	return &BattlegroupStatus{
 		Name:     c.container,
 		Title:    "AMP Managed",
-		Phase:    "Running",
+		Phase:    phase,
 		Database: dbPhase,
 		Servers:  servers,
 	}, nil
@@ -272,6 +286,9 @@ func effectivePlayerHardCap(node map[string]any) int {
 }
 
 func (c *ampControl) ExecCommand(_ context.Context, exec Executor, cmd string) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	if c.instance == "" {
 		return "", fmt.Errorf("amp control plane requires amp_instance to be set")
 	}
@@ -329,6 +346,9 @@ var (
 // immediately (a SteamCMD update can take minutes). Requires the AMP API
 // credentials, like server settings.
 func (c *ampControl) updateApplication(exec Executor) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	if c.apiUser == "" || c.apiPass == "" {
 		return "", fmt.Errorf("amp api credentials not configured — set amp_api_user and amp_api_pass to update the server under AMP")
 	}
@@ -463,6 +483,9 @@ func waitForUpdateThenRestart(ctx context.Context, statusFn func() (int, error),
 // timeout") — requiring a manual host-level kill to recover. The generous
 // timeout lets the stack exit cleanly on SIGINT so SIGKILL is never reached.
 func (c *ampControl) restartGame(exec Executor) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	if c.useContainer {
 		if c.container == "" {
 			return "", fmt.Errorf("amp control in container mode requires amp_container to be set")
@@ -512,6 +535,9 @@ func (c *ampControl) pgRestoreCommand(conn dbConn, srcPath string) string {
 // BackupDatabase runs pg_dump in-container and writes the archive to destPath on
 // the host. Implements dbBackupProvider.
 func (c *ampControl) BackupDatabase(exec Executor, conn dbConn, destPath string) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	if !c.useContainer || c.container == "" {
 		return "", fmt.Errorf("AMP database backup requires container mode (amp_container)")
 	}
@@ -532,6 +558,9 @@ func (c *ampControl) BackupDatabase(exec Executor, conn dbConn, destPath string)
 // the shell running the pkill. `|| true` because pkill exits 1 when nothing
 // matched (already stopped), which is success here.
 func (c *ampControl) StopGameServers(_ context.Context, exec Executor) error {
+	if c.isAMP3() {
+		return c.amp3ManagedError()
+	}
 	kill := c.wrapInContainer(`pkill -TERM -f "[D]uneSandboxServer-Linux-Shipping" || true`)
 	if out, err := exec.Exec(kill); err != nil {
 		return fmt.Errorf("signal game servers: %w (%s)", err, out)
@@ -562,6 +591,9 @@ func (c *ampControl) StopGameServers(_ context.Context, exec Executor) error {
 // RestoreDatabase pipes a host dump into pg_restore in-container. DESTRUCTIVE.
 // Implements dbBackupProvider.
 func (c *ampControl) RestoreDatabase(exec Executor, conn dbConn, srcPath string) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	if !c.useContainer || c.container == "" {
 		return "", fmt.Errorf("AMP database restore requires container mode (amp_container)")
 	}
@@ -674,6 +706,10 @@ func (c *ampControl) fetchProcessAges(exec Executor, pids []int) map[int]int {
 
 func (c *ampControl) listGameProcesses(exec Executor) ([]ampGameProcess, error) {
 	cmd := `ps -eo pid,args --no-headers 2>/dev/null | grep 'DuneSandboxServer-Linux-Shipping' | grep -v grep`
+	if c.isAMP3() {
+		// Keep ps failures distinct from an empty match set.
+		cmd = `rows=$(ps -eo pid,args --no-headers) || exit $?; printf '%s\n' "$rows" | grep '[D]uneSandboxServer-Linux-Shipping' || test "$?" -eq 1`
+	}
 	if c.useContainer {
 		if c.container == "" {
 			return nil, fmt.Errorf("amp_container not configured")
@@ -681,6 +717,9 @@ func (c *ampControl) listGameProcesses(exec Executor) ([]ampGameProcess, error) 
 		cmd = c.wrapInContainer(cmd)
 	}
 	out, err := exec.Exec(cmd)
+	if c.isAMP3() && err != nil {
+		return nil, fmt.Errorf("AMP 3 process discovery: %w", err)
+	}
 	if err != nil && strings.TrimSpace(out) == "" {
 		return []ampGameProcess{}, nil
 	}
@@ -746,6 +785,11 @@ func (c *ampControl) runtimeCLI() string {
 // The remote command is single-quoted; the caller MUST NOT embed single quotes
 // in the command itself.
 func (c *ampControl) wrapInContainer(remoteCmd string) string {
+	if c.isAMP3() {
+		user := shellQuote(c.ampUser)
+		return fmt.Sprintf("sudo -n -H -u %s /usr/bin/env XDG_RUNTIME_DIR=/run/user/$(id -u %s) /usr/bin/podman exec %s sh -c %s",
+			user, user, shellQuote(c.container), shellQuote(remoteCmd))
+	}
 	if c.useContainer {
 		return fmt.Sprintf("sudo -i -u %s %s exec %s sh -c %s",
 			c.ampUser, c.runtimeCLI(), c.container, shellQuote(remoteCmd))
@@ -760,7 +804,11 @@ func (c *ampControl) ListLogSources(_ context.Context, exec Executor) ([]LogSour
 	if c.useContainer && c.container == "" {
 		return nil, fmt.Errorf("amp control in container mode requires amp_container to be set")
 	}
-	cmd := c.wrapInContainer(fmt.Sprintf("ls -1 %s 2>/dev/null", c.logPath))
+	logPath := c.logPath
+	if c.isAMP3() {
+		logPath = shellQuote(logPath)
+	}
+	cmd := c.wrapInContainer(fmt.Sprintf("ls -1 %s 2>/dev/null", logPath))
 	out, err := exec.Exec(cmd)
 	if err != nil {
 		return nil, fmt.Errorf("list log dir: %w (%s)", err, out)
@@ -789,7 +837,11 @@ func (c *ampControl) StreamLog(_ context.Context, exec Executor, _, name string)
 	if !ampLogFileNameRe.MatchString(name) {
 		return nil, func() {}, fmt.Errorf("invalid log file name %q", name)
 	}
-	cmd := c.wrapInContainer(fmt.Sprintf("tail -n 200 -f %s/%s", c.logPath, name))
+	target := c.logPath + "/" + name
+	if c.isAMP3() {
+		target = shellQuote(target)
+	}
+	cmd := c.wrapInContainer(fmt.Sprintf("tail -n 200 -f %s", target))
 	return exec.Stream(cmd)
 }
 
@@ -875,6 +927,9 @@ func (c *ampControl) buildRabbitmqctl(broker, args string) string {
 // fetch broker-side data — e.g. the ServerCommandsAuthToken — that must be
 // retrieved by an Erlang expression rather than a normal AMQP operation.
 func (c *ampControl) EvalOnGameBroker(_ context.Context, exec Executor, expr string) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	cmd := c.buildRabbitmqctl("mq-game", "eval "+shellQuote(expr))
 	out, err := exec.Exec(cmd + " 2>&1")
 	if err != nil {
@@ -895,6 +950,9 @@ func (c *ampControl) EvalOnGameBroker(_ context.Context, exec Executor, expr str
 // added here. The write is fail-fast — a SetConfig error aborts the batch and
 // is returned naming the field, so partial application is possible on error.
 func (c *ampControl) writeServerSettings(_ context.Context, exec Executor, updates map[string]string) error {
+	if c.isAMP3() {
+		return c.amp3ManagedError()
+	}
 	if len(updates) == 0 {
 		return nil
 	}
@@ -1235,6 +1293,9 @@ func (c *ampControl) readDirectorConfig(exec Executor) (string, string, error) {
 }
 
 func (c *ampControl) writeDirectorConfig(exec Executor, content string) (string, error) {
+	if c.isAMP3() {
+		return "", c.amp3ManagedError()
+	}
 	path, err := c.directorConfigPath(exec)
 	if err != nil {
 		return "", err

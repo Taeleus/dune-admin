@@ -691,7 +691,9 @@ func (c *ampControl) fetchProcessAges(exec Executor, pids []int) map[int]int {
 		ids[i] = strconv.Itoa(p)
 	}
 	cmd := "ps -o pid=,etimes= -p " + strings.Join(ids, ",") + " 2>/dev/null"
-	if c.useContainer {
+	if c.isAMP3() {
+		cmd = c.amp3MonitorCommand("ages", strings.Join(ids, ","))
+	} else if c.useContainer {
 		if c.container == "" {
 			return map[int]int{}
 		}
@@ -707,10 +709,8 @@ func (c *ampControl) fetchProcessAges(exec Executor, pids []int) map[int]int {
 func (c *ampControl) listGameProcesses(exec Executor) ([]ampGameProcess, error) {
 	cmd := `ps -eo pid,args --no-headers 2>/dev/null | grep 'DuneSandboxServer-Linux-Shipping' | grep -v grep`
 	if c.isAMP3() {
-		// Keep ps failures distinct from an empty match set.
-		cmd = `rows=$(ps -eo pid,args --no-headers) || exit $?; printf '%s\n' "$rows" | grep '[D]uneSandboxServer-Linux-Shipping' || test "$?" -eq 1`
-	}
-	if c.useContainer {
+		cmd = c.amp3MonitorCommand("processes")
+	} else if c.useContainer {
 		if c.container == "" {
 			return nil, fmt.Errorf("amp_container not configured")
 		}
@@ -786,15 +786,25 @@ func (c *ampControl) runtimeCLI() string {
 // in the command itself.
 func (c *ampControl) wrapInContainer(remoteCmd string) string {
 	if c.isAMP3() {
-		user := shellQuote(c.ampUser)
-		return fmt.Sprintf("sudo -n -H -u %s /usr/bin/env XDG_RUNTIME_DIR=/run/user/$(id -u %s) /usr/bin/podman exec %s sh -c %s",
-			user, user, shellQuote(c.container), shellQuote(remoteCmd))
+		// Generic container execution is intentionally unavailable in AMP 3.
+		return "false"
 	}
 	if c.useContainer {
 		return fmt.Sprintf("sudo -i -u %s %s exec %s sh -c %s",
 			c.ampUser, c.runtimeCLI(), c.container, shellQuote(remoteCmd))
 	}
 	return fmt.Sprintf("sudo -i -u %s sh -c %s", c.ampUser, shellQuote(remoteCmd))
+}
+
+// amp3MonitorCommand invokes the installed, root-owned read-only helper.
+// The helper independently checks the operator's permitted shard selector.
+func (c *ampControl) amp3MonitorCommand(action string, args ...string) string {
+	cmd := "sudo -n -H -u " + shellQuote(c.ampUser) +
+		" /usr/local/libexec/dune-admin-amp3-monitor " + shellQuote(c.container) + " " + shellQuote(action)
+	for _, arg := range args {
+		cmd += " " + shellQuote(arg)
+	}
+	return cmd
 }
 
 func (c *ampControl) monitorLogPath() string {
@@ -816,6 +826,9 @@ func (c *ampControl) ListLogSources(_ context.Context, exec Executor) ([]LogSour
 		logPath = shellQuote(logPath)
 	}
 	cmd := c.wrapInContainer(fmt.Sprintf("ls -1 %s 2>/dev/null", logPath))
+	if c.isAMP3() {
+		cmd = c.amp3MonitorCommand("logs")
+	}
 	out, err := exec.Exec(cmd)
 	if err != nil {
 		return nil, fmt.Errorf("list log dir: %w (%s)", err, out)
@@ -849,6 +862,9 @@ func (c *ampControl) StreamLog(_ context.Context, exec Executor, _, name string)
 		target = shellQuote(target)
 	}
 	cmd := c.wrapInContainer(fmt.Sprintf("tail -n 200 -f %s", target))
+	if c.isAMP3() {
+		cmd = c.amp3MonitorCommand("tail", name)
+	}
 	return exec.Stream(cmd)
 }
 

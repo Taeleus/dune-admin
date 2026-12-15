@@ -17,6 +17,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check deployment shell syntax
+        run: |
+          sh -n deploy/amp3/monitor.sh
+          sh -n deploy/amp3/namespace.sh
       - run: make fmt-check
       - run: make vet
       - run: make test-race
@@ -26,11 +30,12 @@ jobs:
           curl -fsSL -o /tmp/dune-admin-web-dist.tar.gz "https://github.com/Icehunter/dune-admin/releases/download/v$(cat VERSION)/dune-admin-web-dist.tar.gz"
           tar -xzf /tmp/dune-admin-web-dist.tar.gz -C cmd/dune-admin
           make go-embed
-          sha256sum bin/dune-admin > bin/dune-admin.sha256
+          mkdir -p preview/amp3
+          install -m 0755 bin/dune-admin preview/dune-admin
+          cp deploy/amp3/* preview/amp3/
+          (cd preview && sha256sum dune-admin amp3/* > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: dune-admin-amp3-linux-amd64
-          path: |
-            bin/dune-admin
-            bin/dune-admin.sha256
+          path: preview/
           if-no-files-found: error

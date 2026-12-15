@@ -147,7 +147,17 @@ YAML file after its initial import.
 | Game broker | amqps://127.0.0.1:5673 |
 | Admin broker | amqp://127.0.0.1:5672 |
 
-Preserve the existing DB credentials and schema. Endpoints are examples
+Preserve the existing DB credentials and schema. For AMP 3, the DB port is
+now discovered from the selected shard's live PostgreSQL postmaster.pid on
+each new pooled connection; the saved port is not authoritative. Install the
+matching monitor helper and updated dashboard retry drop-in together with the
+binary. With DUNE_ADMIN_AMP3_REQUIRE_DB=1, an initial database connection
+failure exits startup so systemd retries rather than leaving a nil pool.
+This means the dashboard is temporarily unavailable until the DB is ready;
+a later interruption on an established pool is handled by pgx reconnecting
+with a fresh endpoint discovery. Test both after a real reboot.
+
+Endpoints are examples
 from the observed AMP 3 layout, not guarantees for all AMP installations.
 Explicit AMQP schemes override the legacy shared TLS option. TLS certificate
 and hostname verification remain enabled. AMP 3 monitoring uses the standard

@@ -5,6 +5,7 @@ set -eu
 PATH=/usr/bin:/bin
 export PATH
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+cd /
 [ "$(id -u)" -ne 0 ] || exit 1
 selector=$(cat /etc/dune-admin/amp3-shard)
 [ "$#" -ge 2 ] || exit 2
@@ -48,6 +49,21 @@ case "$1" in
     pid)
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{.State.Pid}}' "$selector"
+        ;;
+    db-port)
+        [ "$#" -eq 1 ] || exit 2
+        # postmaster.pid records the live server's port, not a config default.
+        # Verify the recorded process is still PostgreSQL inside this shard.
+        exec /usr/bin/podman exec "$selector" sh -c '
+            file=/amp/duneawakening/server/state/pg/data/postmaster.pid
+            pid=$(sed -n "1p" "$file") || exit 1
+            port=$(sed -n "4p" "$file") || exit 1
+            case "$pid" in ""|0|*[!0-9]*) exit 1 ;; esac
+            case "$port" in ""|*[!0-9]*) exit 1 ;; esac
+            [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+            [ "$(cat "/proc/$pid/comm")" = postgres ] || exit 1
+            printf "%s\\n" "$port"
+        '
         ;;
     datastore)
         [ "$#" -eq 1 ] || exit 2

@@ -38,6 +38,28 @@ case "$1" in
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{range .Mounts}}{{if eq .Destination "/amp"}}{{.Source}}/duneawakening{{println}}{{else if eq .Destination "/amp/duneawakening"}}{{.Source}}{{println}}{{end}}{{end}}' "$selector"
         ;;
+    director-config)
+        [ "$#" -eq 1 ] || exit 2
+        # Only the known config file; omit infrastructure sections, comments
+        # and secret-like keys before returning anything to the dashboard.
+        config=$(/usr/bin/podman exec "$selector" cat /amp/duneawakening/server/state/director_config.ini)
+        printf '%s\n' "$config" | awk '
+            /^[[:space:]]*\[/ {
+                sec=tolower($0)
+                skip=(sec ~ /database|rmq|rabbit|auth|credential|secret|token/)
+                if (!skip) print
+                next
+            }
+            /^[[:space:]]*[;#]/ {next}
+            !skip && index($0,"=") {
+                key=tolower(substr($0,1,index($0,"=")-1))
+                if (key ~ /pass|secret|token|credential|auth|key|jwt|connectionstring/) next
+                sub(/;;.*/,"")
+                sub(/[[:space:]];[[:space:]].*/,"")
+                sub(/[[:space:]]:[[:space:]].*/,"")
+                print
+            }'
+        ;;
     processes)
         [ "$#" -eq 1 ] || exit 2
         # Limit output to the fields the dashboard consumes, never auth tokens.

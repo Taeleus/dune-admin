@@ -38,6 +38,28 @@ case "$1" in
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{range .Mounts}}{{if eq .Destination "/amp"}}{{.Source}}/duneawakening{{println}}{{else if eq .Destination "/amp/duneawakening"}}{{.Source}}{{println}}{{end}}{{end}}' "$selector"
         ;;
+    director-asset)
+        [ "$#" -eq 2 ] || exit 2
+        # Only public web assets, never arbitrary paths or precompressed copies.
+        case "$2" in
+            *[!a-zA-Z0-9_./-]*|*..*|*//*|*/) exit 2 ;;
+        esac
+        case "$2" in
+            Script/*.js|Stylesheet/*.css|Icons/*.css|Icons/*.svg|Icons/*.woff|Icons/*.woff2) ;;
+            *) exit 2 ;;
+        esac
+        webroot=/amp/duneawakening/extracted/director/Tools/Battlegroups/Director/BattlegroupDirector/wwwroot
+        # Resolve symlinks and ensure the target stays within the public tree.
+        exec /usr/bin/podman exec "$selector" sh -c '
+            root=$(readlink -f "$1") || exit 1
+            file=$(readlink -f "$root/$2") || exit 1
+            case "$file" in "$root"/*) ;; *) exit 1 ;; esac
+            [ -f "$file" ] || exit 1
+            size=$(wc -c < "$file") || exit 1
+            [ "$size" -le 2097152 ] || exit 1
+            exec base64 "$file"
+        ' sh "$webroot" "$2"
+        ;;
     director-config)
         [ "$#" -eq 1 ] || exit 2
         # Only the known config file; omit infrastructure sections, comments

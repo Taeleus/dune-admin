@@ -157,6 +157,8 @@ func connectAll() error {
 	var pool *pgxpool.Pool
 	if ctrl == "kubectl" {
 		pool, err = connectDB(context.Background(), cfg.DBUser, cfg.DBPass)
+	} else if amp, ok := globalControl.(*ampControl); ok && amp.isAMP3() {
+		pool, err = connectAMP3DB(context.Background(), exec, amp, defaultSC.Cfg)
 	} else {
 		pool, err = connectDBDirect(context.Background(), cfg)
 	}
@@ -576,6 +578,8 @@ func connectServer(cfg ServerConfig) (*ServerContext, error) {
 	var pool *pgxpool.Pool
 	if ctrl == "kubectl" {
 		pool, err = connectDBViaSSH(context.Background(), exec, sc.PodIP, cfg)
+	} else if amp, ok := sc.Control.(*ampControl); ok && amp.isAMP3() {
+		pool, err = connectAMP3DB(context.Background(), exec, amp, cfg)
 	} else {
 		pool, err = connectDBDirectWithExecutor(context.Background(), exec, cfg)
 	}

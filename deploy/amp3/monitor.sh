@@ -1,0 +1,66 @@
+#!/bin/sh
+# Install root-owned as /usr/local/libexec/dune-admin-amp3-monitor.
+# Run as the AMP service account, never root. No arbitrary commands or paths.
+set -eu
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+PATH=/usr/bin:/bin
+export PATH
+[ "$(id -u)" -ne 0 ] || exit 1
+selector=$(cat /etc/dune-admin/amp3-shard)
+[ "$#" -ge 2 ] || exit 2
+[ "$1" = "$selector" ] || exit 2
+shift
+case "$selector" in
+    amp3-shard-*) ;;
+    *) exit 2 ;;
+esac
+case "$selector" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
+if [ "$selector" = amp3-shard-auto ]; then
+    names=$(/usr/bin/podman ps --format '{{.Names}}')
+    found=
+    for name in $names; do
+        case "$name" in amp3-shard-*) ;; *) continue ;; esac
+        if /usr/bin/podman exec "$name" test -d /amp/duneawakening/server/state; then
+            [ -z "$found" ] || { echo "Multiple Dune shards: configure an explicit shard" >&2; exit 1; }
+            found=$name
+        fi
+    done
+    [ -n "$found" ] || { echo "No running Dune shard found" >&2; exit 1; }
+    selector=$found
+fi
+root=/amp/duneawakening/server/state/ue5-saved/Logs
+case "$1" in
+    pid)
+        [ "$#" -eq 1 ] || exit 2
+        exec /usr/bin/podman inspect --format '{{.State.Pid}}' "$selector"
+        ;;
+    processes)
+        [ "$#" -eq 1 ] || exit 2
+        # Limit output to the fields the dashboard consumes, never auth tokens.
+        rows=$(/usr/bin/podman exec "$selector" ps -eo pid,args --no-headers)
+        printf '%s\n' "$rows" | awk '/[D]uneSandboxServer-Linux-Shipping/ {
+            if ($2 !~ /DuneSandboxServer-Linux-Shipping$/) next
+            printf "%s %s", $1, $2
+            for (i=3; i<=NF; i++) {
+                if ($i == "DuneSandbox" && i<NF) { printf " %s %s", $i, $(i+1); i++ }
+                else if ($i ~ /^-(Port|PartitionIndex)=[0-9]+$/) printf " %s", $i
+            }
+            printf "\n"
+        }'
+        ;;
+    ages)
+        [ "$#" -eq 2 ] || exit 2
+        case "$2" in ''|*[!0-9,]*) exit 2 ;; esac
+        exec /usr/bin/podman exec "$selector" ps -o pid=,etimes= -p "$2"
+        ;;
+    logs)
+        [ "$#" -eq 1 ] || exit 2
+        exec /usr/bin/podman exec "$selector" ls -1 "$root"
+        ;;
+    tail)
+        [ "$#" -eq 2 ] || exit 2
+        case "$2" in .*|*[!a-zA-Z0-9._-]*) exit 2 ;; *.log) ;; *) exit 2 ;; esac
+        exec /usr/bin/podman exec "$selector" tail -n 200 -f "$root/$2"
+        ;;
+    *) exit 2 ;;
+esac

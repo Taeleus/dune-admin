@@ -2038,6 +2038,10 @@ func handleTeleportPlayer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if handleAMP3Teleport(w, r, "TeleportTo", req.FLSID, loc.X, loc.Y, loc.Z) {
+		return
+	}
+
 	ctx := context.Background()
 
 	// Online players: send via RMQ for immediate effect.
@@ -2135,6 +2139,10 @@ func handleTeleportToPlayer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := posMsg.pos
+
+	if handleAMP3Teleport(w, r, "TeleportToExact", req.SourceFLSID, target.X, target.Y, target.Z) {
+		return
+	}
 
 	ctx := context.Background()
 	if isHexIDOnline(ctx, req.SourceFLSID) {
@@ -2274,6 +2282,10 @@ func handleTeleportCoords(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FlsID == "" {
 		jsonErr(w, fmt.Errorf("fls_id required"), http.StatusBadRequest)
+		return
+	}
+
+	if handleAMP3Teleport(w, r, "TeleportTo", req.FlsID, req.X, req.Y, req.Z) {
 		return
 	}
 

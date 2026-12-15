@@ -94,7 +94,21 @@ directory, and SSL_CERT_FILE environment setting. Both launch and proxy
 helpers are invoked by root-owned systemd services; the dashboard binary
 itself runs as the unprivileged account.
 
-Enable recovery:
+Enable recovery after checking the running service definitions and saving a backup.
+The retry drop-ins preserve the existing certificate configuration and make systemd
+retry indefinitely if AMP is still starting. Pin the persistent datastore when
+using automatic discovery; replace the example path with the exact output of the
+monitor's datastore action, verifying that it is the intended world.
+
+```sh
+printf '%s\n' /opt/cubecoders/amp3/data/Datastores/Default/EXAMPLE/duneawakening | sudo tee /etc/dune-admin/amp3-datastore >/dev/null
+sudo chown root:root /etc/dune-admin/amp3-datastore
+sudo chmod 0644 /etc/dune-admin/amp3-datastore
+sudo install -D -m 0644 deploy/amp3/dune-admin-retry.conf /etc/systemd/system/dune-admin.service.d/90-amp3-retry.conf
+sudo install -D -m 0644 deploy/amp3/dune-admin-proxy-retry.conf /etc/systemd/system/dune-admin-proxy.service.d/90-amp3-retry.conf
+```
+
+Install the matching updated monitor and namespace scripts first. Enable recovery:
 
 ```sh
 sudo install -m 0644 deploy/amp3/dune-admin-amp3-recover.service /etc/systemd/system/
@@ -105,9 +119,14 @@ sudo systemctl enable --now dune-admin-amp3-recover.timer
 ```
 
 The timer compares the dashboard's namespace with the selected shard and
-restarts only the dashboard if they differ. A stopped dashboard is not
-started by the recovery timer. This requires validation on a real AMP 3
-host; no game restart is performed by the timer.
+restarts the dashboard and enabled LAN proxy if they differ. It also starts
+an enabled but inactive proxy after a failed boot dependency. A deliberately
+stopped dashboard is not started by the timer. Stop the recovery timer before
+maintenance on either service; otherwise it may start the enabled proxy again.
+AMP remains responsible for starting the game. While the game is stopped or
+not yet launched, the dashboard may be unavailable. No game restart is
+performed by the timer. Validate with a planned game restart and a planned VM
+reboot; mock tests are not a substitute for a live host test.
 
 ## Dashboard configuration
 
@@ -163,7 +182,8 @@ running process with a game-ready partition. Test namespace recovery
 during a planned AMP restart.
 
 If anything fails, return the saved profile to local mode, disable the
-recovery timer, stop the dashboard and restore its backed-up binary,
+recovery timer, remove the two 90-amp3-retry.conf drop-ins and the optional
+amp3-datastore pin if reverting to the earlier helper, stop the dashboard and restore its backed-up binary,
 data, launch scripts and service definitions. Reload systemd and restart
 the original dashboard and proxy. Do not restore the game database.
 

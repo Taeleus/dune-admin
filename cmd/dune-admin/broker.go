@@ -4,6 +4,9 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -20,9 +23,41 @@ func brokerCredentials() (user, pass string, err error) {
 	return user, pass, nil
 }
 
+// brokerEndpoint accepts the legacy host:port format or an explicit transport
+// scheme. No credentials, vhost, query, or fragment may be embedded in an address.
+func brokerEndpoint(raw string, fallbackTLS bool) (string, bool, error) {
+	addr := raw
+	useTLS := fallbackTLS
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return "", false, fmt.Errorf("invalid broker endpoint")
+		}
+		switch u.Scheme {
+		case "amqp":
+			useTLS = false
+		case "amqps":
+			useTLS = true
+		default:
+			return "", false, fmt.Errorf("unsupported broker transport")
+		}
+		addr = u.Host
+	}
+	host, port, err := net.SplitHostPort(addr)
+	n, portErr := strconv.Atoi(port)
+	if err != nil || host == "" || portErr != nil || n < 1 || n > 65535 || strings.ContainsAny(host, "@/?# \t\r\n") {
+		return "", false, fmt.Errorf("invalid broker host or port")
+	}
+	return addr, useTLS, nil
+}
+
 // dialAMQP connects to an AMQP broker at addr. TCP is routed through the
 // global executor so it works for both direct and SSH-tunnelled connections.
 func dialAMQP(addr, user, pass string, useTLS bool) (*amqp.Connection, error) {
+	addr, useTLS, err := brokerEndpoint(addr, useTLS)
+	if err != nil {
+		return nil, err
+	}
 	cfg := amqp.Config{
 		SASL: []amqp.Authentication{
 			&amqp.PlainAuth{Username: user, Password: pass},

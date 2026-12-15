@@ -194,7 +194,7 @@ func TestDockerSelectGameContainers_PrefixFallbackExcludesSupportContainers(t *t
 // Enrichment is applied only where the partition identifies exactly one
 // container. A blank column is honest; a fabricated one is not.
 func TestDockerGetStatus_SkipsDirectorEnrichmentWhenPartitionsCollide(t *testing.T) {
-	t.Parallel()
+	// GetStatus reads globalDB; keep this test serial.
 	dir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"servers":[{"partition":{"partitionId":0,"dimensionIndex":4,"label":"Hagga Basin"},
 			"numPlayersInGame":37,"numPlayersInQueue":9}]}`)
@@ -220,7 +220,7 @@ func TestDockerGetStatus_SkipsDirectorEnrichmentWhenPartitionsCollide(t *testing
 // The normal path must keep enriching: unique partitions still get their
 // players, dimension and label.
 func TestDockerGetStatus_EnrichesWhenPartitionsAreUnique(t *testing.T) {
-	t.Parallel()
+	// GetStatus reads globalDB; keep this test serial.
 	dir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"servers":[{"partition":{"partitionId":2,"dimensionIndex":4,"label":"Hagga Basin"},
 			"numPlayersInGame":37,"numPlayersInQueue":9}]}`)
@@ -262,7 +262,7 @@ func TestDockerGetStatus_EnrichesWhenPartitionsAreUnique(t *testing.T) {
 // A container docker cannot see has no partition identity. It stays in the
 // table; it stays out of the arithmetic.
 func TestDockerGetStatus_StaleConfiguredNameDoesNotFakeACollision(t *testing.T) {
-	t.Parallel()
+	// GetStatus reads globalDB; keep this test serial.
 	dir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"servers":[{"partition":{"partitionId":0,"dimensionIndex":4,"label":"Hagga Basin"},
 			"numPlayersInGame":37,"numPlayersInQueue":9}]}`)

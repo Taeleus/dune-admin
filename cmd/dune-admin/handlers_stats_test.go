@@ -73,7 +73,7 @@ func TestHandleGetSessionHistory_DBNil(t *testing.T) {
 }
 
 func TestHandleGetSessionHistory_InvalidID(t *testing.T) {
-	t.Parallel()
+	// Mutates globalDB; must not overlap other tests that read it.
 	// globalDB nil check fires first regardless of ID validity;
 	// use a non-nil proxy to exercise the parse branch.
 	// Since we can't easily construct a pgxpool.Pool in tests,

@@ -3,7 +3,8 @@
 This is a Linux, rootless Podman monitoring integration for AMP 3 shard
 containers. It uses the existing AMP control-plane configuration in the
 dashboard. It does not implement the AMP 3 lifecycle API, modify broker
-permissions or generate privileged service tokens.
+permissions or generate privileged service tokens. Online teleport is an
+experimental, explicit opt-in operation using an operator-configured token.
 
 Use an explicitly selected shard for multi-server installations. The
 `amp3-shard-auto` selector is only suitable for a host dedicated to one Dune
@@ -46,8 +47,9 @@ Add just the following rule (adjust the dashboard account if required):
 taeleus ALL=(amp) NOPASSWD: /usr/local/libexec/dune-admin-amp3-monitor *
 ```
 
-The helper enforces the root-owned shard selector and a fixed read-only
-operation allowlist. Do not grant general passwordless Podman, env, sh,
+The helper enforces the root-owned shard selector and a fixed operation
+allowlist. All operations are read-only except the explicitly enabled
+teleport command. Arbitrary Erlang and arbitrary Podman commands are rejected. Do not grant general passwordless Podman, env, sh,
 nsenter or the namespace helper to the dashboard user. Review existing
 sudoers entries separately; this rule does not revoke other grants.
 
@@ -183,6 +185,41 @@ command lines, logs and shell history.
 Until an actual authenticated connection succeeds, leave optional broker
 features unconfigured. Player counts in the dashboard also use PostgreSQL
 and Director metadata, so basic player monitoring does not require AMQP.
+
+## Experimental online teleport (opt-in)
+
+The existing Players and Live Map teleport routes support AMP 3 through its
+authenticated, bundled game-broker CLI. Only TeleportTo and TeleportToExact
+are allowed. No raw expression or arbitrary command is accepted from the web
+application. Dashboard authentication and the existing Players write
+capability are required. Player presence must be confirmed on the selected
+server. Offline teleport is deliberately not enabled for AMP 3 in this
+preview; there is no database-write fallback.
+
+The server operator must enable the game's notification command subsystem
+and supply the matching **authorized server-command token** from the AMP
+managed server configuration. Do not use a Funcom self-host token, FLS login
+JWT, or RabbitMQ password as a substitute. Never copy a token into Git, chat,
+or a command line. The configuration must be persistent through AMP; this
+preview does not change it. If there is no documented/authorized setting
+in the installed AMP build, leave teleport disabled.
+
+Store the matching token locally in /etc/dune-admin/amp3-command-token
+as a root-owned regular file, group set to the AMP service account's
+primary group, mode 0640. The file must contain a single newline-terminated
+token of 1–128 ASCII letters, digits, underscores or hyphens. This file is
+read by the helper as amp, not by the dashboard. The existing datastore
+pin is required with amp3-shard-auto. Remove the token file to disable
+the new command immediately.
+
+The helper reconstructs the existing Dune Admin command envelope using
+the configured token and fixed routing; the broker CLI submission is
+bounded and does not print the payload. It does not prove that the game
+accepted or executed the command. The UI reports submission, not
+completion. Test only on your own online character, on safe ground
+within the same map, then confirm actual movement before enabling for
+other administrators. Do not automatically retry ambiguous submissions.
+Direct AMQP authentication remains a separate integration.
 
 ## Validation and rollback
 

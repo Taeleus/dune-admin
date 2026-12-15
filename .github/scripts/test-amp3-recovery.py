@@ -35,7 +35,7 @@ case "$1:$3" in
     is-active:dune-admin.service) test "$DASH_ACTIVE" = yes ;;
     is-active:dune-admin-proxy.service) test "$PROXY_ACTIVE" = yes ;;
     is-enabled:dune-admin-proxy.service) test "$PROXY_ENABLED" = yes ;;
-    show:--value) printf '%s\n' "$MAIN_PID" ;;
+    show:*) printf '%s\n' "$MAIN_PID" ;;
     restart:*|start:*) printf '%s\n' "$*" >> "$LOG" ;;
     *) exit 99 ;;
 esac

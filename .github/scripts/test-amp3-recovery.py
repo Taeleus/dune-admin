@@ -1,5 +1,8 @@
 """Exercise the deployment scripts without root, Podman or a live game."""
+import base64
+import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -163,6 +166,58 @@ esac
         for args in (("broker-ping", "other"), ("broker-ping", "game", "eval"),
                      ("broker-exchanges", "../admin"), ("eval", "game")):
             self.assertNotEqual(query(*args).returncode, 0)
+
+    def test_teleport_is_opt_in_and_payload_is_fixed(self):
+        self.stub("id", "echo 999")
+        self.stub("podman", 'test "$1" = exec || exit 1; shift; if [ "$1" = -i ]; then shift; fi; shift; exec "$@"')
+        (self.config / "amp3-shard").write_text("amp3-shard-test\n")
+        world = self.root / "world"
+        mq = world / "extracted" / "mq"
+        (mq / "opt/erlang/lib/erlang/erts-fixture/bin").mkdir(parents=True)
+        cli = mq / "opt/rabbitmq/sbin"
+        cli.mkdir(parents=True)
+        (world / "runtime/mq-game-home").mkdir(parents=True)
+        captured = self.root / "captured"
+        ctl = cli / "rabbitmqctl"
+        ctl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "' + str(captured) + '"\n')
+        ctl.chmod(0o755)
+        script = self.copy_script("monitor.sh", {
+            "PATH=/usr/bin:/bin": f"PATH={self.bin}:/usr/bin:/bin",
+            "/etc/dune-admin/": str(self.config) + "/",
+            "/usr/bin/podman": str(self.bin / "podman"),
+            "/amp/duneawakening": str(world),
+        })
+        player = "0123456789abcdef0123456789abcdef"
+        token = self.config / "amp3-command-token"
+        def query(*args):
+            return subprocess.run(["sh", script, "amp3-shard-test", *args],
+                                  capture_output=True, text=True, timeout=10)
+        valid = ("broker-teleport", "game", "TeleportTo", player, "1.25", "-2", "3")
+        self.assertNotEqual(query(*valid).returncode, 0)
+        self.assertFalse(captured.exists())
+        token.write_text("fixture_token\n")
+        for args in (("broker-teleport", "admin", *valid[2:]),
+                     ("broker-teleport", "game", "KickPlayer", *valid[3:]),
+                     (*valid[:3], "bad;eval", *valid[4:]),
+                     (*valid[:4], "1;eval", *valid[5:]),
+                     (*valid[:4], "1000000001", *valid[5:]),
+                     (*valid, "extra")):
+            self.assertNotEqual(query(*args).returncode, 0)
+            self.assertFalse(captured.exists())
+        result = query(*valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "Teleport command submitted")
+        argv = captured.read_text().splitlines()
+        self.assertEqual(argv[:5], ["-n", "rabbit-game@localhost", "-t", "10", "eval"])
+        match = re.search(r'base64:decode\(<<"([A-Za-z0-9+/=]+)">>\)', argv[5])
+        self.assertIsNotNone(match)
+        envelope = json.loads(base64.b64decode(match.group(1)))
+        self.assertEqual(envelope["AuthToken"], "fixture_token")
+        self.assertEqual(envelope["Version"], 2)
+        self.assertEqual(json.loads(envelope["MessageContent"]),
+                         {"ServerCommand": "TeleportTo", "PlayerId": player,
+                          "X": 1.25, "Y": -2, "Z": 3})
+        self.assertNotIn("fixture_token", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

@@ -50,6 +50,30 @@ case "$1" in
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{.State.Pid}}' "$selector"
         ;;
+    broker-ping|broker-exchanges)
+        [ "$#" -eq 2 ] || exit 2
+        case "$2" in game|admin) ;; *) exit 2 ;; esac
+        # Use AMP's packaged Erlang and the selected broker's own runtime
+        # home. Never return cookies, environment secrets, or accept eval.
+        exec /usr/bin/timeout 25s /usr/bin/podman exec "$selector" sh -c '
+            m=/amp/duneawakening/extracted/mq
+            action=$1
+            broker=$2
+            set -- "$m"/opt/erlang/lib/erlang/erts-*/bin
+            [ "$#" -eq 1 ] && [ -d "$1" ] || exit 1
+            export HOME="/amp/duneawakening/runtime/mq-$broker-home"
+            [ -d "$HOME" ] || exit 1
+            export LD_LIBRARY_PATH="$m/lib:$m/usr/lib:$m/usr/local/lib:$m/opt/openssl/lib"
+            export ERL_LIBS="$m/opt/rabbitmq/plugins"
+            export ERL_EPMD_PORT=4569
+            export PATH="$1:$m/opt/erlang/lib/erlang/bin:$m/opt/rabbitmq/sbin:$m/opt/erlang/bin:$m/opt/openssl/bin:/usr/local/bin:/usr/bin:/bin"
+            case "$action" in
+                broker-ping) exec "$m/opt/rabbitmq/sbin/rabbitmq-diagnostics" -n "rabbit-$broker@localhost" -t 10 ping ;;
+                broker-exchanges) exec "$m/opt/rabbitmq/sbin/rabbitmqctl" -n "rabbit-$broker@localhost" -t 10 list_exchanges name type ;;
+                *) exit 2 ;;
+            esac
+        ' sh "$1" "$2"
+        ;;
     db-port)
         [ "$#" -eq 1 ] || exit 2
         # postmaster.pid records the live server's port, not a config default.

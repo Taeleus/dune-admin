@@ -126,6 +126,10 @@ func makeUpdateCheckHandler(fetcher func(string) ([]byte, error)) http.HandlerFu
 // @Failure 502 {object} map[string]string
 // @Router /api/v1/update/check [get]
 func handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if amp3UpdateMode() {
+		handleAMP3UpdateOperation(w, r, "check")
+		return
+	}
 	makeUpdateCheckHandler(updateFetcher)(w, r)
 }
 
@@ -435,6 +439,10 @@ func scheduleRestart(bin string) {
 // @Failure 502 {object} map[string]string
 // @Router /api/v1/update/apply [post]
 func handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if amp3UpdateMode() {
+		handleAMP3UpdateOperation(w, r, "queue")
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		jsonErr(w, fmt.Errorf("cannot determine executable path"), http.StatusInternalServerError)
@@ -465,6 +473,10 @@ func checkForUpdate(fetcher func(string) ([]byte, error)) (string, error) {
 // runSelfUpdate is the CLI entry point for -update and -reinstall flags.
 // force=true reinstalls even when already on the latest version.
 func runSelfUpdate(force bool) {
+	if amp3UpdateMode() {
+		fmt.Fprintln(os.Stderr, "AMP 3 updates are managed by the host updater; use the dashboard")
+		os.Exit(1)
+	}
 	tag, htmlURL, err := latestRelease(updateFetcher)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "update check failed: %v\n", err)

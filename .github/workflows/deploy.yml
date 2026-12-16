@@ -1,11 +1,12 @@
 name: Deploy to Cloudflare Pages
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   deploy:
+    # This fork ships self-hosted AMP 3 bundles, not upstream's hosted site.
+    if: github.repository == 'Icehunter/dune-admin'
     runs-on: ubuntu-latest
     permissions:
       contents: read

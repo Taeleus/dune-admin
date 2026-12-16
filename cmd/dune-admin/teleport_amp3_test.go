@@ -17,6 +17,12 @@ func TestAMP3TeleportArgs(t *testing.T) {
 	if err != nil || strings.Join(args, " ") != "game TeleportTo "+amp3TestPlayer+" 12.500000 -7.000000 0.000000" {
 		t.Fatalf("unexpected arguments: %v, %v", args, err)
 	}
+	for _, player := range []string{"fls:example-123", "0x0123456789abcdef0123456789abcdef", strings.Repeat("a", 64), "abc+/="} {
+		args, err := amp3TeleportArgs("TeleportTo", player, 1, 2, 3)
+		if err != nil || args[2] != player {
+			t.Fatalf("opaque FLS ID not preserved: %q, %v", player, err)
+		}
+	}
 	for _, tc := range []struct {
 		command string
 		player  string
@@ -24,6 +30,8 @@ func TestAMP3TeleportArgs(t *testing.T) {
 	}{
 		{"KickPlayer", amp3TestPlayer, 1},
 		{"TeleportTo", "bad;eval", 1},
+		{"TeleportTo", "bad\"id", 1},
+		{"TeleportTo", strings.Repeat("a", 129), 1},
 		{"TeleportTo", amp3TestPlayer, math.NaN()},
 		{"TeleportTo", amp3TestPlayer, math.Inf(1)},
 		{"TeleportTo", amp3TestPlayer, 1e10},

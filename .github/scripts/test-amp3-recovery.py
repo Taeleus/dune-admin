@@ -188,7 +188,7 @@ esac
             "/usr/bin/podman": str(self.bin / "podman"),
             "/amp/duneawakening": str(world),
         })
-        player = "0123456789abcdef0123456789abcdef"
+        player = "fls:example-123+/="
         token = self.config / "amp3-command-token"
         def query(*args):
             return subprocess.run(["sh", script, "amp3-shard-test", *args],
@@ -200,6 +200,7 @@ esac
         for args in (("broker-teleport", "admin", *valid[2:]),
                      ("broker-teleport", "game", "KickPlayer", *valid[3:]),
                      (*valid[:3], "bad;eval", *valid[4:]),
+                     (*valid[:3], "a" * 129, *valid[4:]),
                      (*valid[:4], "1;eval", *valid[5:]),
                      (*valid[:4], "1000000001", *valid[5:]),
                      (*valid, "extra")):

@@ -100,18 +100,23 @@ def current():
     return json.loads((target / "build.json").read_text())
 
 
+def local_info():
+    installed = current()
+    state = (STATE / "status").read_text().strip() if (STATE / "status").exists() else ""
+    return {"channel": selected(), "current": "amp3-" + str(installed["run"]),
+            "installed_channel": installed["channel"], "status": state}
+
+
 def info():
-    channel = selected()
+    local = local_info()
+    channel = local["channel"]
     installed = current()
     latest = release(channel)
-    state = (STATE / "status").read_text().strip() if (STATE / "status").exists() else ""
-    return {"channel": channel, "current": "amp3-" + str(installed["run"]),
-            "latest": latest[1] if latest else "",
+    return {**local, "latest": latest[1] if latest else "",
             "needs_update": bool(latest and latest[0] > installed["run"]),
             "release_url": "https://github.com/" + REPO + "/releases/tag/" + latest[1] if latest else "",
             "message": ("No release published for this channel" if not latest else
-                        "Selected channel is older; downgrade blocked" if latest[0] < installed["run"] else ""),
-            "status": state}
+                        "Selected channel is older; downgrade blocked" if latest[0] < installed["run"] else "")}
 
 
 def unpack(blob, checksum, dest, tag):
@@ -230,7 +235,7 @@ def main():
     if os.geteuid() != 0:
         fail("root required")
     args = sys.argv[1:]
-    if args not in (["check"], ["select", "stable"], ["select", "development"], ["queue"], ["install"]):
+    if args not in (["check"], ["status"], ["select", "stable"], ["select", "development"], ["queue"], ["install"]):
         fail("invalid updater operation")
     # The dashboard shares the game network namespace. Resolve GitHub in the
     # host namespace; only this fixed, root-owned entry point is permitted.
@@ -239,8 +244,8 @@ def main():
                                     "/usr/bin/python3", "-I", "/usr/local/libexec/dune-admin-amp3-updater", *args])
     trusted_dir(ROOT)
     trusted_dir(STATE)
-    if args == ["check"]:
-        print(json.dumps(info()))
+    if args in (["check"], ["status"]):
+        print(json.dumps(info() if args == ["check"] else local_info()))
         return
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX if args == ["install"] else fcntl.LOCK_EX | fcntl.LOCK_NB)

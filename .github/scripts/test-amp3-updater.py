@@ -15,11 +15,11 @@ u = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(u)
 
 
-def make_blob(run=74, channel="development", **kwargs):
+def make_blob(run=74, channel="development", compatibility="a" * 64, **kwargs):
     data = {"dune-admin": b"\x7fELFfixture",
             "amp3/monitor.sh": b"#!/bin/sh\nexit 0\n",
             "amp3/namespace.sh": b"#!/bin/sh\nexit 0\n",
-            "build.json": json.dumps({"protocol": 1, "run": run, "channel": channel}).encode()}
+            "build.json": json.dumps({"protocol": 1, "run": run, "channel": channel, "data_compatibility": compatibility}).encode()}
     data.update(kwargs)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -68,10 +68,71 @@ class UpdaterTests(unittest.TestCase):
 
     def test_downgrade_blocked(self):
         with patch.object(u, "local_info", return_value={"channel": "stable", "current": "amp3-74"}), \
-             patch.object(u, "current", return_value={"run": 74}), \
+             patch.object(u, "current", return_value={"run": 74, "channel": "stable"}), \
              patch.object(u, "release", return_value=(70, "amp3-stable-70")):
             self.assertFalse(u.info()["needs_update"])
             self.assertIn("downgrade blocked", u.info()["message"])
+
+    def test_explicit_cross_channel_downgrade(self):
+        installed = {"run": 90, "channel": "development"}
+        target = (85, "amp3-stable-85")
+        self.assertTrue(u.eligible(installed, target, "stable"))
+        self.assertFalse(u.eligible(installed, (80, "amp3-development-80"), "development"))
+        self.assertFalse(u.eligible({"run": 90, "channel": "stable"}, (80, "amp3-development-80"), "development"))
+        confirm = {"target": target[1], "current": "amp3-90", "allow_downgrade": True}
+        self.assertTrue(u.validate_request(installed, target, "stable", confirm)["allow_downgrade"])
+        for bad in (None, {**confirm, "target": "amp3-stable-86"},
+                    {**confirm, "current": "amp3-89"}, {**confirm, "allow_downgrade": False}):
+            with self.assertRaises(RuntimeError):
+                u.validate_request(installed, target, "stable", bad)
+        self.assertFalse(u.compatible({}, {}))
+        self.assertFalse(u.compatible({"data_compatibility": "a" * 64}, {"data_compatibility": "b" * 64}))
+        self.assertTrue(u.compatible({"data_compatibility": "a" * 64}, {"data_compatibility": "a" * 64}))
+
+    def test_downgrade_backup_compatibility_and_reuse(self):
+        for mode in ("success", "incompatible", "backup_failure", "health_failure"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "root"
+                old = root / "versions" / "amp3-development-90"
+                old.mkdir(parents=True)
+                (old / "amp3").mkdir()
+                (old / "amp3/namespace.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+                installed = {"protocol":1,"run":90,"channel":"development","data_compatibility":"a"*64}
+                (old / "build.json").write_text(json.dumps(installed))
+                (root / "current").symlink_to(old)
+                state = Path(tmp) / "state"
+                state.mkdir()
+                (state / "channel").write_text("stable")
+                (state / "request.json").write_text(json.dumps({"tag":"amp3-stable-85","from_run":90,"from_channel":"development","allow_downgrade":True}))
+                blob = make_blob(85, "stable", "b"*64 if mode == "incompatible" else "a"*64)
+                sums = (hashlib.sha256(blob).hexdigest() + "  " + u.ASSET).encode()
+                def fetch(url, limit):
+                    if url.endswith("checksums.txt"):
+                        return sums
+                    if url.endswith(u.ASSET):
+                        return blob
+                    return json.dumps(row("stable", 85)).encode()
+                with patch.object(u, "ROOT", root), patch.object(u, "STATE", state), \
+                     patch.object(u, "trusted_dir"), patch.object(u, "read_url", side_effect=fetch), \
+                     patch.object(u, "systemctl", return_value=0) as ctl, \
+                     patch.object(u, "healthy", return_value=mode != "health_failure"), \
+                     patch.object(u, "backup_dashboard", side_effect=RuntimeError("backup failed") if mode == "backup_failure" else None) as backup:
+                    if mode == "success":
+                        u.install()
+                        backup.assert_called_once_with("amp3-stable-85")
+                        self.assertEqual((root / "current").resolve().name, "amp3-stable-85")
+                        # Switch to the newer version then return to an already staged stable.
+                        u.switch(old)
+                        u.install()
+                        self.assertEqual((root / "current").resolve().name, "amp3-stable-85")
+                        self.assertEqual(backup.call_count, 2)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            u.install()
+                        self.assertEqual((root / "current").resolve(), old)
+                        if mode == "incompatible":
+                            ctl.assert_not_called()
+                            backup.assert_not_called()
 
     def test_update_rollback_and_success(self):
         for health in (False, True):
@@ -87,7 +148,7 @@ class UpdaterTests(unittest.TestCase):
                 state = Path(tmp) / "state"
                 state.mkdir()
                 (state / "channel").write_text("development")
-                (state / "request.json").write_text('{"tag":"amp3-development-74"}')
+                (state / "request.json").write_text(json.dumps({"tag":"amp3-development-74","from_run":73,"from_channel":"development","allow_downgrade":False}))
                 blob = make_blob()
                 sums = (hashlib.sha256(blob).hexdigest() + "  " + u.ASSET).encode()
                 def fetch(url, limit):

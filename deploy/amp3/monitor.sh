@@ -50,11 +50,15 @@ case "$1" in
         [ "$#" -eq 1 ] || exit 2
         exec /usr/bin/podman inspect --format '{{.State.Pid}}' "$selector"
         ;;
-    broker-ping|broker-exchanges|broker-teleport)
+    broker-ping|broker-exchanges|broker-teleport|broker-command)
         action=$1
         case "$action" in
-            broker-teleport)
-                [ "$#" -eq 7 ] && [ "$2" = game ] || exit 2
+            broker-teleport|broker-command)
+                case "$action" in
+                    broker-teleport) [ "$#" -eq 7 ] || exit 2 ;;
+                    broker-command) [ "$#" -eq 3 ] || exit 2 ;;
+                esac
+                [ "$2" = game ] || exit 2
                 [ "$(cat /etc/dune-admin/amp3-shard)" != amp3-shard-auto ] || [ -n "$expected" ] || exit 1
                 # A host operator must provision the matching game command token.
                 # Never read a running service's secrets or use a default token.
@@ -93,6 +97,20 @@ case "$1" in
             case "$action" in
                 broker-ping) exec "$m/opt/rabbitmq/sbin/rabbitmq-diagnostics" -n "rabbit-$broker@localhost" -t 10 ping ;;
                 broker-exchanges) exec "$m/opt/rabbitmq/sbin/rabbitmqctl" -n "rabbit-$broker@localhost" -t 10 list_exchanges name type ;;
+                broker-command)
+                    [ "$#" -eq 0 ] && [ "$broker" = game ] || exit 2
+                    IFS= read -r envelope || exit 2
+                    case "$envelope" in ""|*[!a-zA-Z0-9+/=]*) exit 2 ;; esac
+                    [ "${#envelope}" -le 65536 ] || exit 2
+                    msgid="dune-admin-command-$(date +%s)-$"
+                    expr=$(printf '"'"'Outer = base64:decode(<<"%s">>), XName = rabbit_misc:r(<<"/">>, exchange, <<"heartbeats">>), X = rabbit_exchange:lookup_or_die(XName), P = {list_to_atom("P_basic"), <<"Content">>, undefined, [], undefined, undefined, undefined, undefined, undefined, <<"%s">>, undefined, undefined, <<"fls">>, <<"fls_backend">>, undefined}, Content = rabbit_basic:build_content(P, Outer), {ok, Msg} = rabbit_basic:message(XName, <<"notifications">>, Content), rabbit_queue_type:publish_at_most_once(X, Msg).'"'"' "$envelope" "$msgid")
+                    if "$m/opt/rabbitmq/sbin/rabbitmqctl" -n rabbit-game@localhost -t 10 eval "$expr" >/dev/null 2>&1; then
+                        echo "Game command submitted"
+                    else
+                        echo "Game command submission failed; delivery unknown" >&2
+                        exit 1
+                    fi
+                    ;;
                 broker-teleport)
                     [ "$#" -eq 5 ] && [ "$broker" = game ] || exit 2
                     case "$1" in TeleportTo|TeleportToExact) ;; *) exit 2 ;; esac
@@ -124,6 +142,89 @@ case "$1" in
                 *) exit 2 ;;
             esac
         '
+        if [ "$action" = broker-command ]; then
+            # Validate the exact command schema independently of the dashboard.
+            # No caller-supplied Erlang, exchange, routing key or token.
+            envelope=$(/usr/bin/python3 -I - "$3" "$token_file" <<'PY'
+import base64
+import json
+import math
+import re
+import sys
+
+def require(ok):
+    if not ok:
+        raise ValueError("invalid game command")
+
+def integer(v, low, high):
+    return type(v) is int and low <= v <= high
+
+def number(v, low, high):
+    return type(v) in (int, float) and low <= v <= high and math.isfinite(v)
+
+def string(v, limit, empty=False):
+    return isinstance(v, str) and (empty or bool(v)) and len(v) <= limit and not any(ord(c) < 32 for c in v)
+
+def keys(obj, required, optional=()):
+    require(type(obj) is dict and set(required) <= obj.keys() <= set(required) | set(optional))
+
+try:
+    require(len(sys.argv[1]) <= 32768)
+    d = json.loads(base64.b64decode(sys.argv[1], validate=True))
+    require(type(d) is dict)
+    cmd = d.get("ServerCommand")
+    if cmd == "ServiceBroadcast":
+        keys(d, ("ServerCommand", "BroadcastType", "BroadcastPayload"))
+        require(d["BroadcastType"] == "Generic")
+        p = d["BroadcastPayload"]
+        keys(p, ("BroadcastDuration", "LocalizedText"))
+        require(integer(p["BroadcastDuration"], 1, 600))
+        texts = p["LocalizedText"]
+        require(type(texts) is list and 1 <= len(texts) <= 16)
+        for t in texts:
+            keys(t, ("Key", "Title", "Body"))
+            require(string(t["Key"], 64, True) and string(t["Title"], 256, True) and string(t["Body"], 2000))
+    else:
+        schemas = {
+            "KickPlayer": (),
+            "CleanPlayerInventory": (),
+            "ResetProgression": (),
+            "UpdateAllWaterFillables": ("WaterAmount",),
+            "AwardXP": ("Category", "Experience"),
+            "SkillsSetUnspentSkillPoints": ("SkillPoints",),
+            "SkillsSetModuleLevel": ("Module", "Level"),
+            "AddItemToInventory": ("ItemName", "Quantity", "Durability"),
+            "SpawnVehicleAt": ("ClassName", "X", "Y", "Z", "Persistent"),
+        }
+        require(cmd in schemas)
+        keys(d, ("ServerCommand", "PlayerId") + schemas[cmd],
+             ("Rotation", "TemplateName", "Faction") if cmd == "SpawnVehicleAt" else ())
+        require(isinstance(d["PlayerId"], str) and re.fullmatch(r"[A-Za-z0-9_.:@+/=-]{1,128}", d["PlayerId"]))
+        for k in ("WaterAmount", "Experience", "SkillPoints", "Level", "Quantity"):
+            if k in d:
+                require(integer(d[k], 1 if k in ("Quantity", "WaterAmount") else 0, 2147483647))
+        for k in ("Category", "Module", "ItemName", "ClassName", "TemplateName", "Faction"):
+            if k in d:
+                require(string(d[k], 512))
+        for k in ("X", "Y", "Z", "Rotation"):
+            if k in d:
+                require(number(d[k], -1e9, 1e9))
+        if "Durability" in d:
+            require(number(d["Durability"], 0, 1))
+        if "Persistent" in d:
+            require(number(d["Persistent"], 0, 1) and d["Persistent"] in (0, 1))
+    with open(sys.argv[2], encoding="ascii") as f:
+        token = f.read(130).rstrip("\n")
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token))
+    outer = {"Version": 2, "AuthToken": token, "MessageContent": json.dumps(d, ensure_ascii=True, allow_nan=False, separators=(",", ":"))}
+    print(base64.b64encode(json.dumps(outer, separators=(",", ":")).encode()).decode())
+except (ValueError, TypeError, KeyError, OSError, OverflowError):
+    sys.exit("Invalid or unsupported game command")
+PY
+            ) || exit 2
+            printf '%s\n' "$envelope" | /usr/bin/timeout 25s /usr/bin/podman exec -i "$selector" sh -c "$broker_script" sh "$action" game
+            exit $?
+        fi
         if [ "$action" = broker-teleport ]; then
             exec /usr/bin/timeout 25s /usr/bin/podman exec -i "$selector" sh -c "$broker_script" sh "$@" < /etc/dune-admin/amp3-command-token
         fi

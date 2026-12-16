@@ -111,7 +111,7 @@ def eligible(installed, candidate, channel):
     if not candidate:
         return False
     run, _ = candidate
-    return run > installed['run'] or (channel != installed.get('channel') and run != installed['run'])
+    return run > installed['run'] or (channel == 'stable' and installed.get('channel') == 'development' and run < installed['run'])
 
 
 def compatible(installed, target):
@@ -125,7 +125,7 @@ def info():
     channel = local["channel"]
     installed = current()
     latest = release(channel)
-    return {**local, "latest": latest[1] if latest else "",
+    return {**local, "confirmation_protocol": 1, "latest": latest[1] if latest else "",
             "needs_update": eligible(installed, latest, channel),
             "downgrade": bool(latest and latest[0] < installed["run"] and eligible(installed, latest, channel)),
             "release_url": "https://github.com/" + REPO + "/releases/tag/" + latest[1] if latest else "",
@@ -228,6 +228,24 @@ def backup_dashboard(tag):
     return path
 
 
+def validate_request(installed, candidate, channel, confirmation):
+    if not eligible(installed, candidate, channel):
+        fail("no eligible release on selected channel")
+    downgrade = candidate[0] < installed["run"]
+    if confirmation is None:
+        if downgrade:
+            fail("explicit downgrade confirmation required")
+    else:
+        if type(confirmation) is not dict or set(confirmation) != {"target", "current", "allow_downgrade"}:
+            fail("invalid update confirmation")
+        if confirmation["target"] != candidate[1] or confirmation["current"] != "amp3-" + str(installed["run"]):
+            fail("release or installed version changed; check again")
+        if type(confirmation["allow_downgrade"]) is not bool or confirmation["allow_downgrade"] != downgrade:
+            fail("incorrect downgrade confirmation")
+    return {"tag": candidate[1], "from_run": installed["run"],
+            "from_channel": installed["channel"], "allow_downgrade": downgrade}
+
+
 def install():
     channel = selected()
     request = json.loads((STATE / "request.json").read_text())
@@ -237,6 +255,8 @@ def install():
     if not m or m[1] != channel or not eligible(installed, (int(m[2]), tag), channel):
         fail("no eligible approved release on selected channel")
     downgrade = int(m[2]) < installed["run"]
+    if request.get("from_run") != installed["run"] or request.get("from_channel") != installed["channel"] or request.get("allow_downgrade") is not downgrade:
+        fail("queued request no longer matches installed version or confirmation")
     # Recheck the pinned release before downloading; a removed release fails closed.
     meta = json.loads(read_url("https://api.github.com/repos/" + REPO + "/releases/tags/" + tag, 4 << 20))
     if meta.get("tag_name") != tag or meta.get("draft") or bool(meta.get("prerelease")) != (channel == "development"):
@@ -325,10 +345,14 @@ def main():
         elif args == ["queue"]:
             if update_busy():
                 fail("update already running")
-            candidate = release(selected())
-            if not eligible(current(), candidate, selected()):
-                fail("no eligible release on selected channel")
-            atomic_write(STATE / "request.json", json.dumps({"tag": candidate[1]}))
+            channel = selected()
+            candidate = release(channel)
+            raw = sys.stdin.read(4097)
+            if len(raw) > 4096:
+                fail("update confirmation too large")
+            confirmation = json.loads(raw) if raw.strip() else None
+            request = validate_request(current(), candidate, channel, confirmation)
+            atomic_write(STATE / "request.json", json.dumps(request))
             atomic_write(STATE / "status", "Update requested: " + candidate[1])
             systemctl("start", "--no-block", "dune-admin-amp3-update.service")
             print(json.dumps({"updated": True, "version": candidate[1], "message": "Update queued; check status after dashboard restarts"}))

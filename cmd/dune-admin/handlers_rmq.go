@@ -39,6 +39,9 @@ func handleRMQKickPlayer(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("fls_id required"), 400)
 		return
 	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "KickPlayer", "PlayerId": req.FlsID}) {
+		return
+	}
 	if err := rmqKickPlayer(req.FlsID); err != nil {
 		jsonErr(w, err, 500)
 		return
@@ -102,6 +105,12 @@ func handleRMQFillWater(w http.ResponseWriter, r *http.Request) {
 
 	ctx := context.Background()
 	pool := dbFromCtx(r)
+	if req.WaterAmount <= 0 {
+		req.WaterAmount = 1000000
+	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "UpdateAllWaterFillables", "PlayerId": req.FlsID, "WaterAmount": req.WaterAmount}) {
+		return
+	}
 	err := processFillWater(fillWaterParams{
 		flsID:       req.FlsID,
 		waterAmount: req.WaterAmount,
@@ -145,6 +154,9 @@ func handleRMQSetSkillPoints(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("fls_id required"), 400)
 		return
 	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "SkillsSetUnspentSkillPoints", "PlayerId": req.FlsID, "SkillPoints": req.SkillPoints}) {
+		return
+	}
 	if err := rmqSkillsSetUnspentSkillPoints(req.FlsID, req.SkillPoints); err != nil {
 		jsonErr(w, err, 500)
 		return
@@ -177,6 +189,12 @@ func handleRMQBroadcast(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DurationSec <= 0 {
 		req.DurationSec = 30
+	}
+	if handleAMP3GameCommand(w, r, map[string]any{
+		"ServerCommand": "ServiceBroadcast", "BroadcastType": "Generic",
+		"BroadcastPayload": map[string]any{"BroadcastDuration": req.DurationSec, "LocalizedText": req.Texts},
+	}) {
+		return
 	}
 	if err := rmqServiceBroadcastGeneric(req.DurationSec, req.Texts); err != nil {
 		jsonErr(w, err, 500)
@@ -218,6 +236,10 @@ func handleRMQBroadcastShutdown(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Duration <= 0 {
 		req.Duration = 30
+	}
+	if c, ok := controlFromCtx(r).(*ampControl); ok && c.isAMP3() {
+		jsonErr(w, fmt.Errorf("AMP 3 shutdown scheduling requires native lifecycle support; use the AMP 3 panel"), http.StatusNotImplemented)
+		return
 	}
 	// A cancel supersedes any pending action; clear it before re-broadcasting.
 	if req.Cancel {
@@ -379,17 +401,20 @@ func handleRMQGiveItem(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 
 	// Check weight/slot capacity before sending to avoid bypassing limits.
-	if err := checkInventoryCapacity(ctx, req.PlayerID, req.Template, int64(req.Qty)); err != nil {
+	if err := checkInventoryCapacityPool(ctx, dbFromCtx(r), req.PlayerID, req.Template, int64(req.Qty)); err != nil {
 		jsonErr(w, err, 400)
 		return
 	}
 
-	flsID, err := flsIDFromActorID(ctx, req.PlayerID)
+	flsID, err := flsIDFromActorIDPool(ctx, dbFromCtx(r), req.PlayerID)
 	if err != nil {
 		jsonErr(w, fmt.Errorf("resolve player: %w", err), 404)
 		return
 	}
 
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "AddItemToInventory", "PlayerId": flsID, "ItemName": req.Template, "Quantity": req.Qty, "Durability": req.Durability}) {
+		return
+	}
 	if err := rmqAddItemToInventory(flsID, req.Template, req.Qty, req.Durability); err != nil {
 		jsonErr(w, err, 500)
 		return
@@ -422,6 +447,9 @@ func handleRMQCleanInventory(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("fls_id required"), 400)
 		return
 	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "CleanPlayerInventory", "PlayerId": req.FlsID}) {
+		return
+	}
 	if err := rmqCleanPlayerInventory(req.FlsID); err != nil {
 		jsonErr(w, err, 500)
 		return
@@ -449,6 +477,9 @@ func handleRMQResetProgression(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FlsID == "" {
 		jsonErr(w, fmt.Errorf("fls_id required"), 400)
+		return
+	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "ResetProgression", "PlayerId": req.FlsID}) {
 		return
 	}
 	if err := rmqResetProgression(req.FlsID); err != nil {
@@ -480,6 +511,9 @@ func handleRMQSetSkillModule(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FlsID == "" || req.Module == "" {
 		jsonErr(w, fmt.Errorf("fls_id and module required"), 400)
+		return
+	}
+	if handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "SkillsSetModuleLevel", "PlayerId": req.FlsID, "Module": req.Module, "Level": req.Level}) {
 		return
 	}
 	if err := rmqSkillsSetModuleLevel(req.FlsID, req.Module, req.Level); err != nil {
@@ -517,6 +551,22 @@ func handleRMQSpawnVehicle(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.FlsID == "" || req.ClassName == "" {
 		jsonErr(w, fmt.Errorf("fls_id and class_name required"), 400)
+		return
+	}
+	fields := map[string]any{"ServerCommand": "SpawnVehicleAt", "PlayerId": req.FlsID, "ClassName": req.ClassName, "X": req.X, "Y": req.Y, "Z": req.Z, "Persistent": 0}
+	if req.Persistent {
+		fields["Persistent"] = 1
+	}
+	if req.Rotation != 0 {
+		fields["Rotation"] = req.Rotation
+	}
+	if req.TemplateName != "" {
+		fields["TemplateName"] = req.TemplateName
+	}
+	if req.Faction != "" {
+		fields["Faction"] = req.Faction
+	}
+	if handleAMP3GameCommand(w, r, fields) {
 		return
 	}
 	if err := rmqSpawnVehicleAt(req.FlsID, req.ClassName, req.X, req.Y, req.Z, req.Rotation, req.TemplateName, req.Persistent, req.Faction); err != nil {

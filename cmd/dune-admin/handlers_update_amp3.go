@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -44,13 +45,19 @@ func validAMP3UpdateArgs(args []string) bool {
 }
 
 func amp3UpdateCommand(ctx context.Context, args ...string) (map[string]any, error) {
+	return amp3UpdateCommandInput(ctx, "", args...)
+}
+
+func amp3UpdateCommandInput(ctx context.Context, input string, args ...string) (map[string]any, error) {
 	if !validAMP3UpdateArgs(args) {
 		return nil, fmt.Errorf("invalid updater operation")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	argv := append([]string{"-n", "/usr/local/libexec/dune-admin-amp3-updater"}, args...)
-	out, err := exec.CommandContext(ctx, "/usr/bin/sudo", argv...).Output() // #nosec G204,G702 -- fixed executable and enumerated operation arguments only
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", argv...) // #nosec G204,G702 -- fixed executable and enumerated operation arguments only
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("host updater unavailable or failed; check bootstrap and host journal")
 	}
@@ -90,4 +97,42 @@ func handleAMP3UpdateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	handleAMP3UpdateOperation(w, r, "select", req.Channel)
+}
+
+var amp3UpdateTargetPattern = regexp.MustCompile(`^amp3-(stable|development)-[1-9][0-9]{0,9}$`)
+var amp3UpdateCurrentPattern = regexp.MustCompile(`^amp3-[1-9][0-9]{0,9}$`)
+
+type amp3UpdateConfirmation struct {
+	Target         string `json:"target"`
+	Current        string `json:"current"`
+	AllowDowngrade bool   `json:"allow_downgrade"`
+}
+
+func validAMP3UpdateConfirmation(req amp3UpdateConfirmation) bool {
+	return amp3UpdateTargetPattern.MatchString(req.Target) && amp3UpdateCurrentPattern.MatchString(req.Current) &&
+		(!req.AllowDowngrade || strings.HasPrefix(req.Target, "amp3-stable-"))
+}
+
+func handleAMP3UpdateApply(w http.ResponseWriter, r *http.Request) {
+	if !amp3UpdateOwner(w, r) {
+		return
+	}
+	var req amp3UpdateConfirmation
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := decode(r, &req); err != nil || !validAMP3UpdateConfirmation(req) {
+		jsonErr(w, fmt.Errorf("check for updates and confirm the exact installed and target builds in Settings"), http.StatusBadRequest)
+		return
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		jsonErr(w, fmt.Errorf("invalid update confirmation"), http.StatusBadRequest)
+		return
+	}
+	result, err := amp3UpdateCommandInput(r.Context(), string(data), "queue")
+	if err != nil {
+		jsonErr(w, err, http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonOK(w, result)
 }

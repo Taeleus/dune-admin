@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+SOURCE = Path(__file__).resolve().parents[2] / "deploy/amp3/updater.py"
+spec = importlib.util.spec_from_file_location("updater", SOURCE)
+u = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(u)
+
+
+def make_blob(run=74, channel="development", **kwargs):
+    data = {"dune-admin": b"\x7fELFfixture",
+            "amp3/monitor.sh": b"#!/bin/sh\nexit 0\n",
+            "amp3/namespace.sh": b"#!/bin/sh\nexit 0\n",
+            "build.json": json.dumps({"protocol": 1, "run": run, "channel": channel}).encode()}
+    data.update(kwargs)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, value in data.items():
+            z.writestr(name, value)
+    return out.getvalue()
+
+
+def row(channel, run, **extra):
+    return {"tag_name": f"amp3-{channel}-{run}", "prerelease": channel == "development",
+            "draft": False, "assets": [{"name": u.ASSET}, {"name": "checksums.txt"}], **extra}
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_channel_selection_numeric_and_draft_filter(self):
+        rows = [row("development", 9), row("development", 100, draft=True),
+                row("development", 74), row("stable", 99), row("development", 75, assets=[])]
+        with patch.object(u, "read_url", return_value=json.dumps(rows).encode()) as fetch:
+            self.assertEqual(u.release("development"), (74, "amp3-development-74"))
+            self.assertIn("?per_page=100", fetch.call_args.args[0])
+        with patch.object(u, "read_url", return_value=json.dumps(row("stable", 75)).encode()) as fetch:
+            self.assertEqual(u.release("stable"), (75, "amp3-stable-75"))
+            self.assertTrue(fetch.call_args.args[0].endswith("/latest"))
+
+    def test_stable_rejects_unrelated_release(self):
+        with patch.object(u, "read_url", return_value=b'{"tag_name":"v0.99.0"}'):
+            self.assertIsNone(u.release("stable"))
+
+    def test_bundle_validation(self):
+        blob = make_blob(**{"../../unexpected": b"ignored"})
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "stage"
+            dest.mkdir()
+            u.unpack(blob, hashlib.sha256(blob).hexdigest(), dest, "amp3-development-74")
+            self.assertTrue((dest / "dune-admin").exists())
+            self.assertFalse((Path(tmp) / "unexpected").exists())
+        for data, digest, tag in (
+            (blob, "0" * 64, "amp3-development-74"),
+            (blob, hashlib.sha256(blob).hexdigest(), "amp3-stable-74"),
+            (blob, hashlib.sha256(blob).hexdigest(), "amp3-development-75"),
+            (make_blob(**{"dune-admin": b"not ELF"}), None, "amp3-development-74"),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises((RuntimeError, ValueError)):
+                    u.unpack(data, digest or hashlib.sha256(data).hexdigest(), Path(tmp), tag)
+
+    def test_downgrade_blocked(self):
+        with patch.object(u, "local_info", return_value={"channel": "stable", "current": "amp3-74"}), \
+             patch.object(u, "current", return_value={"run": 74}), \
+             patch.object(u, "release", return_value=(70, "amp3-stable-70")):
+            self.assertFalse(u.info()["needs_update"])
+            self.assertIn("downgrade blocked", u.info()["message"])
+
+    def test_update_rollback_and_success(self):
+        for health in (False, True):
+            with self.subTest(health=health), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "root"
+                versions = root / "versions"
+                old = versions / "amp3-development-73"
+                old.mkdir(parents=True)
+                (old / "build.json").write_text('{"protocol":1,"run":73,"channel":"development"}')
+                (root / "current").symlink_to(old)
+                state = Path(tmp) / "state"
+                state.mkdir()
+                (state / "channel").write_text("development")
+                (state / "request.json").write_text('{"tag":"amp3-development-74"}')
+                blob = make_blob()
+                sums = (hashlib.sha256(blob).hexdigest() + "  " + u.ASSET).encode()
+                def fetch(url, limit):
+                    if url.endswith("checksums.txt"):
+                        return sums
+                    if url.endswith(u.ASSET):
+                        return blob
+                    return json.dumps(row("development", 74)).encode()
+                with patch.object(u, "ROOT", root), patch.object(u, "STATE", state), \
+                     patch.object(u, "trusted_dir"), patch.object(u, "read_url", side_effect=fetch), \
+                     patch.object(u, "systemctl", return_value=0) as ctl, patch.object(u, "healthy", return_value=health):
+                    if health:
+                        u.install()
+                        self.assertEqual((root / "current").resolve().name, "amp3-development-74")
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            u.install()
+                        self.assertEqual((root / "current").resolve(), old)
+                    self.assertTrue(old.exists())
+                    for call in ctl.call_args_list:
+                        self.assertNotIn("amp3.service", call.args)
+                        self.assertNotIn("amp3-bus.service", call.args)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,6 +27,7 @@ ln -s "$root/versions/$tag" "$root/current"
 install -o root -g root -m 0755 amp3/updater.py /usr/local/libexec/dune-admin-amp3-updater
 install -o root -g root -m 0644 amp3/dune-admin-amp3-update.service /etc/systemd/system/
 printf 'stable\n' > "$state/channel"
+printf '%s\n' "$user" > "$state/dashboard-user"
 sudoers=$(mktemp)
 trap 'rm -f "$sudoers"' EXIT
 printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/dune-admin-amp3-updater check, /usr/local/libexec/dune-admin-amp3-updater status, /usr/local/libexec/dune-admin-amp3-updater select stable, /usr/local/libexec/dune-admin-amp3-updater select development, /usr/local/libexec/dune-admin-amp3-updater queue\n' "$user" > "$sudoers"

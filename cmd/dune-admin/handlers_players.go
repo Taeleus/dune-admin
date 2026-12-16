@@ -753,6 +753,19 @@ func handleAwardCharXP(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, 400)
 		return
 	}
+	if c, ok := controlFromCtx(r).(*ampControl); ok && c.isAMP3() {
+		flsID := req.FlsID
+		if flsID == "" && req.PlayerID != 0 {
+			var err error
+			flsID, err = flsIDFromActorIDPool(r.Context(), dbFromCtx(r), req.PlayerID)
+			if err != nil {
+				jsonErr(w, fmt.Errorf("resolve player: %w", err), http.StatusNotFound)
+				return
+			}
+		}
+		handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "AwardXP", "PlayerId": flsID, "Category": "Combat", "Experience": req.Amount})
+		return
+	}
 	ctx := context.Background()
 	if req.FlsID != "" && isHexIDOnline(ctx, req.FlsID) {
 		if err := rmqAwardXP(req.FlsID, "Combat", int(req.Amount)); err != nil {

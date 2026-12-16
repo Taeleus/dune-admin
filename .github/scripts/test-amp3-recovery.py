@@ -221,6 +221,45 @@ esac
                           "X": 1.25, "Y": -2, "Z": 3})
         self.assertNotIn("fixture_token", result.stdout + result.stderr)
 
+        # Same broker fixture, with strict typed game command payloads.
+        def command(payload):
+            return query("broker-command", "game", base64.b64encode(json.dumps(payload).encode()).decode())
+
+        captured.unlink()
+        generic = {"ServerCommand": "ServiceBroadcast", "BroadcastType": "Generic",
+                   "BroadcastPayload": {"BroadcastDuration": 30, "LocalizedText": [
+                       {"Key": "en", "Title": 'Title "quoted"', "Body": "Hello — Arrakis!"}]}}
+        for payload in (
+            {"ServerCommand": "CheatScript", "PlayerId": player, "ScriptName": "anything"},
+            {"ServerCommand": "KickPlayer", "PlayerId": player, "Unexpected": "extra"},
+            {"ServerCommand": "KickPlayer", "PlayerId": "bad;eval"},
+            {"ServerCommand": "AddItemToInventory", "PlayerId": player, "ItemName": "test",
+             "Quantity": -1, "Durability": 1},
+            {**generic, "BroadcastType": "ServerShutdown"},
+            {**generic, "BroadcastPayload": {"BroadcastDuration": 0, "LocalizedText": []}},
+        ):
+            self.assertNotEqual(command(payload).returncode, 0)
+            self.assertFalse(captured.exists())
+        for payload in (generic,
+                        {"ServerCommand": "KickPlayer", "PlayerId": player},
+                        {"ServerCommand": "AwardXP", "PlayerId": player, "Category": "Combat", "Experience": 10},
+                        {"ServerCommand": "SpawnVehicleAt", "PlayerId": player, "ClassName": "fixture", "X": 1, "Y": 2, "Z": 3, "Persistent": 0}):
+            result = command(payload)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "Game command submitted")
+            argv = captured.read_text().splitlines()
+            match = re.search(r'base64:decode\(<<"([A-Za-z0-9+/=]+)">>\)', argv[5])
+            self.assertIsNotNone(match)
+            outer = json.loads(base64.b64decode(match.group(1)))
+            self.assertEqual(json.loads(outer["MessageContent"]), payload)
+            self.assertEqual(outer["AuthToken"], "fixture_token")
+            self.assertNotIn("fixture_token", result.stdout + result.stderr)
+            captured.unlink()
+        token.unlink()
+        self.assertNotEqual(command(generic).returncode, 0)
+        self.assertFalse(captured.exists())
+
+
 
 if __name__ == "__main__":
     unittest.main()

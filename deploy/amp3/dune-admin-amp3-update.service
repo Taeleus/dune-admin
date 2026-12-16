@@ -1,0 +1,11 @@
+[Unit]
+Description=Install an approved Dune Admin AMP 3 release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/dune-admin-amp3-updater install
+TimeoutStartSec=600
+UMask=0022
+PrivateTmp=yes

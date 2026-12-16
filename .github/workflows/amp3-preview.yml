@@ -3,6 +3,7 @@ name: AMP 3 preview
 on:
   push:
     branches: [feature/amp3-support]
+    tags: ['amp3-promote-*']
   workflow_dispatch:
     inputs:
       channel:
@@ -17,12 +18,17 @@ permissions:
 
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/amp3-support'
+    if: (github.ref == 'refs/heads/feature/amp3-support' || startsWith(github.ref, 'refs/tags/amp3-promote-') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     env:
-      RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'development' }}
+      RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/amp3-promote-') && 'stable' || (github.event_name == 'workflow_dispatch' && inputs.channel || 'development') }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate explicit stable promotion tag
+        if: startsWith(github.ref, 'refs/tags/amp3-promote-')
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "amp3-promote-$(git rev-parse HEAD)"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -32,6 +38,7 @@ jobs:
           sh -n deploy/amp3/monitor.sh
           sh -n deploy/amp3/namespace.sh
           bash -n deploy/amp3/bootstrap-updater.sh
+          bash -n deploy/amp3/upgrade-updater.sh
           python3 -c 'import ast; from pathlib import Path; ast.parse(Path("deploy/amp3/updater.py").read_text())'
           node --check deploy/amp3/update-widget.js
       - name: Test AMP 3 recovery and datastore selection
@@ -66,13 +73,13 @@ jobs:
           if-no-files-found: error
   publish:
     needs: preview
-    if: github.ref == 'refs/heads/feature/amp3-support' && github.repository == 'Taeleus/dune-admin'
+    if: (github.ref == 'refs/heads/feature/amp3-support' || startsWith(github.ref, 'refs/tags/amp3-promote-') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.repository == 'Taeleus/dune-admin'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'development' }}
+      RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/amp3-promote-') && 'stable' || (github.event_name == 'workflow_dispatch' && inputs.channel || 'development') }}
     steps:
       - uses: actions/download-artifact@v4
         with:

@@ -96,14 +96,10 @@ case "$1" in
                 broker-teleport)
                     [ "$#" -eq 5 ] && [ "$broker" = game ] || exit 2
                     case "$1" in TeleportTo|TeleportToExact) ;; *) exit 2 ;; esac
-                    case "$2" in
-                        ????????-????-????-????-????????????) ;;
-                        *-*) exit 2 ;;
-                        *) [ "${#2}" -eq 32 ] || exit 2 ;;
-                    esac
-                    player=$(printf "%s" "$2" | tr -d -- "-")
-                    case "$player" in ""|*[!a-fA-F0-9]*) exit 2 ;; esac
-                    [ "${#player}" -eq 32 ] || exit 2
+                    # FLS account IDs are opaque. Preserve the exact value;
+                    # reject JSON/shell metacharacters and bound the length.
+                    case "$2" in ""|*[!a-zA-Z0-9_.:@+/=-]*) exit 2 ;; esac
+                    [ "${#2}" -le 128 ] || exit 2
                     for coordinate in "$3" "$4" "$5"; do
                         case "$coordinate" in ""|*[!0-9.-]*) exit 2 ;; esac
                         printf "%s\n" "$coordinate" | awk '"'"'BEGIN {ok=0} /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/ {if (length($0)<=32 && $0+0>=-1000000000 && $0+0<=1000000000) ok=1} END {exit !ok}'"'"' || exit 2

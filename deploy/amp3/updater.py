@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -190,7 +189,6 @@ def install():
     m = TAG.fullmatch(tag)
     if not m or m[1] != channel or int(m[2]) <= current()["run"]:
         fail("no newer approved release on selected channel")
-    run = int(m[2])
     # Recheck the pinned release before downloading; a removed release fails closed.
     meta = json.loads(read_url("https://api.github.com/repos/" + REPO + "/releases/tags/" + tag, 4 << 20))
     if meta.get("tag_name") != tag or meta.get("draft") or bool(meta.get("prerelease")) != (channel == "development"):
@@ -212,6 +210,10 @@ def install():
         stage = Path(tmp) / "bundle"
         stage.mkdir(mode=0o755)
         unpack(blob, matches[0], stage, tag)
+        # Do not allow the web application to replace code executed as root.
+        # Namespace changes require a separately reviewed host maintenance step.
+        if (stage / "amp3/namespace.sh").read_bytes() != (old / "amp3/namespace.sh").read_bytes():
+            fail("root namespace helper changed; manual operator upgrade required")
         stage.rename(new)
     atomic_write(STATE / "status", "Installing " + tag)
     timer = systemctl("is-active", "--quiet", "dune-admin-amp3-recover.timer", check=False) == 0

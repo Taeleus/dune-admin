@@ -80,6 +80,8 @@ class UpdaterTests(unittest.TestCase):
                 versions = root / "versions"
                 old = versions / "amp3-development-73"
                 old.mkdir(parents=True)
+                (old / "amp3").mkdir()
+                (old / "amp3/namespace.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
                 (old / "build.json").write_text('{"protocol":1,"run":73,"channel":"development"}')
                 (root / "current").symlink_to(old)
                 state = Path(tmp) / "state"

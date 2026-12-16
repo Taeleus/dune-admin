@@ -393,19 +393,20 @@ func handleGiveItem(w http.ResponseWriter, r *http.Request) {
 	if quality == 0 && !itemNeedsDBPath(req.Template) {
 		if c, ok := controlFromCtx(r).(*ampControl); ok && c.isAMP3() {
 			pool := dbFromCtx(r)
-			flsID, err := flsIDFromActorIDPool(r.Context(), pool, req.PlayerID)
-			if err != nil {
-				jsonErr(w, fmt.Errorf("resolve player: %w", err), http.StatusNotFound)
+			if checkPlayerOfflinePool(r.Context(), pool, req.PlayerID) != nil {
+				flsID, err := flsIDFromActorIDPool(r.Context(), pool, req.PlayerID)
+				if err != nil {
+					jsonErr(w, fmt.Errorf("resolve player: %w", err), http.StatusNotFound)
+					return
+				}
+				if err := checkInventoryCapacityPool(r.Context(), pool, req.PlayerID, req.Template, req.Qty); err != nil {
+					jsonErr(w, err, http.StatusBadRequest)
+					return
+				}
+				handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "AddItemToInventory", "PlayerId": flsID, "ItemName": req.Template, "Quantity": req.Qty, "Durability": 1.0})
 				return
 			}
-			if err := checkInventoryCapacityPool(r.Context(), pool, req.PlayerID, req.Template, req.Qty); err != nil {
-				jsonErr(w, err, http.StatusBadRequest)
-				return
-			}
-			handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "AddItemToInventory", "PlayerId": flsID, "ItemName": req.Template, "Quantity": req.Qty, "Durability": 1.0})
-			return
-		}
-		if tryGiveItemViaRMQ(w, dbFromCtx(r), req.PlayerID, req.Template, req.Qty) {
+		} else if tryGiveItemViaRMQ(w, dbFromCtx(r), req.PlayerID, req.Template, req.Qty) {
 			return
 		}
 	}
@@ -569,10 +570,43 @@ func handleGiveItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.Background()
-	online, flsID := resolveGiveItemsOnlinePath(ctx, req.PlayerID, func(ctx context.Context, id int64) error { return checkPlayerOfflinePool(ctx, dbFromCtx(r), id) }, flsIDFromActorID)
+	pool := dbFromCtx(r)
+	resolveFLS := flsIDFromActorID
+	checkCapacity := checkInventoryCapacity
+	rmqAdd := rmqAddItemToInventory
+	if c, ok := controlFromCtx(r).(*ampControl); ok && c.isAMP3() {
+		if !authEnabled(loadedConfig) {
+			jsonErr(w, fmt.Errorf("enable dashboard authentication before using AMP 3 item grants"), http.StatusForbidden)
+			return
+		}
+		if _, err := sessionFromRequest(r); err != nil {
+			jsonErr(w, fmt.Errorf("authentication required"), http.StatusUnauthorized)
+			return
+		}
+		resolveFLS = func(ctx context.Context, id int64) (string, error) {
+			return flsIDFromActorIDPool(ctx, pool, id)
+		}
+		checkCapacity = func(ctx context.Context, id int64, template string, qty int64) error {
+			return checkInventoryCapacityPool(ctx, pool, id, template, qty)
+		}
+		rmqAdd = func(player, template string, qty int, durability float64) error {
+			if !isHexIDOnlinePool(r.Context(), pool, player) {
+				return fmt.Errorf("player must be confirmed online")
+			}
+			return submitAMP3GameCommand(c, executorFromCtx(r), map[string]any{"ServerCommand": "AddItemToInventory", "PlayerId": player, "ItemName": template, "Quantity": qty, "Durability": durability})
+		}
+		if checkPlayerOfflinePool(ctx, pool, req.PlayerID) != nil {
+			player, err := resolveFLS(ctx, req.PlayerID)
+			if err != nil || !isHexIDOnlinePool(ctx, pool, player) {
+				jsonErr(w, fmt.Errorf("unable to confirm player state; no items granted"), http.StatusConflict)
+				return
+			}
+		}
+	}
+	online, flsID := resolveGiveItemsOnlinePath(ctx, req.PlayerID, func(ctx context.Context, id int64) error { return checkPlayerOfflinePool(ctx, pool, id) }, resolveFLS)
 	given, skipped := processGiveItems(ctx, req, online, flsID, giveItemsDeps{
-		checkCapacity: checkInventoryCapacity,
-		rmqAdd:        rmqAddItemToInventory,
+		checkCapacity: checkCapacity,
+		rmqAdd:        rmqAdd,
 		dbGive: func(playerID int64, template string, qty, quality int64) (msgMutate, bool) {
 			msg, ok := cmdGiveItem(dbFromCtx(r), playerID, template, qty, quality)().(msgMutate)
 			return msg, ok

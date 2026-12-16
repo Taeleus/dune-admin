@@ -53,7 +53,11 @@ jobs:
           mkdir -p preview/amp3
           install -m 0755 bin/dune-admin preview/dune-admin
           find deploy/amp3 -maxdepth 1 -type f -exec cp {} preview/amp3/ \;
-          jq -n --arg channel "$RELEASE_CHANNEL" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_NUMBER" '{protocol:1,channel:$channel,run:$run,commit:$sha}' > preview/build.json
+          # Conservative compatibility fingerprint for the dashboard's local
+          # persistence layer. Bump the epoch when changing any other persisted
+          # format or migration semantics outside these tracked files.
+          compatibility=$( { printf '%s\n' 'amp3-data-epoch-1'; git ls-files -z VERSION 'cmd/dune-admin/*store*.go' 'cmd/dune-admin/*migration*.go' 'cmd/dune-admin/*config*.go' 'cmd/dune-admin/*session*.go' 'cmd/dune-admin/*auth*.go' 'cmd/dune-admin/main.go' 'internal/marketbot/*.go' | sort -z | xargs -0 sha256sum; } | sha256sum | cut -d' ' -f1)
+          jq -n --arg channel "$RELEASE_CHANNEL" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_NUMBER" --arg compatibility "$compatibility" '{protocol:1,channel:$channel,run:$run,commit:$sha,data_compatibility:$compatibility}' > preview/build.json
           (cd preview && sha256sum dune-admin build.json amp3/* > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

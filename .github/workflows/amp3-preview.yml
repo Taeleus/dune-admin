@@ -4,13 +4,23 @@ on:
   push:
     branches: [feature/amp3-support]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (stable requires explicit operator promotion)'
+        required: true
+        default: development
+        type: choice
+        options: [development, stable]
 
 permissions:
   contents: read
 
 jobs:
   preview:
+    if: github.ref == 'refs/heads/feature/amp3-support'
     runs-on: ubuntu-latest
+    env:
+      RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'development' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -21,6 +31,9 @@ jobs:
         run: |
           sh -n deploy/amp3/monitor.sh
           sh -n deploy/amp3/namespace.sh
+          bash -n deploy/amp3/bootstrap-updater.sh
+          python3 -m py_compile deploy/amp3/updater.py
+          node --check deploy/amp3/update-widget.js
       - name: Test AMP 3 recovery and datastore selection
         run: python3 .github/scripts/test-amp3-recovery.py
       - run: make fmt-check
@@ -31,13 +44,41 @@ jobs:
         run: |
           curl -fsSL -o /tmp/dune-admin-web-dist.tar.gz "https://github.com/Icehunter/dune-admin/releases/download/v$(cat VERSION)/dune-admin-web-dist.tar.gz"
           tar -xzf /tmp/dune-admin-web-dist.tar.gz -C cmd/dune-admin
-          make go-embed
+          install -m 0644 deploy/amp3/update-widget.js cmd/dune-admin/dist/amp3-update-widget.js
+          install -m 0644 deploy/amp3/update-widget.css cmd/dune-admin/dist/amp3-update-widget.css
+          python3 -c 'from pathlib import Path; p=Path("cmd/dune-admin/dist/index.html"); s=p.read_text(); assert "</head>" in s; p.write_text(s.replace("</head>", "<link rel=\"stylesheet\" href=\"/amp3-update-widget.css\"><script defer src=\"/amp3-update-widget.js\"></script></head>", 1))'
+          make go-embed VERSION="$(cat VERSION)-amp3.${GITHUB_RUN_NUMBER}"
           mkdir -p preview/amp3
           install -m 0755 bin/dune-admin preview/dune-admin
           cp deploy/amp3/* preview/amp3/
-          (cd preview && sha256sum dune-admin amp3/* > SHA256SUMS)
+          rm -rf preview/amp3/__pycache__
+          jq -n --arg channel "$RELEASE_CHANNEL" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_NUMBER" '{protocol:1,channel:$channel,run:$run,commit:$sha}' > preview/build.json
+          (cd preview && sha256sum dune-admin build.json amp3/* > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: dune-admin-amp3-linux-amd64
           path: preview/
           if-no-files-found: error
+  publish:
+    needs: preview
+    if: github.ref == 'refs/heads/feature/amp3-support' && github.repository == 'Taeleus/dune-admin'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'development' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dune-admin-amp3-linux-amd64
+          path: preview
+      - name: Publish versioned channel release
+        run: |
+          set -euo pipefail
+          tag="amp3-${RELEASE_CHANNEL}-${GITHUB_RUN_NUMBER}"
+          (cd preview && sha256sum -c SHA256SUMS && zip -q -r ../dune-admin-amp3-linux-amd64.zip .)
+          sha256sum dune-admin-amp3-linux-amd64.zip > checksums.txt
+          flags=(--prerelease --latest=false)
+          if [[ "$RELEASE_CHANNEL" == stable ]]; then flags=(--latest); fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AMP 3 $RELEASE_CHANNEL build $GITHUB_RUN_NUMBER" --notes "CI-validated AMP 3 bundle from $GITHUB_SHA. Live qualification is separate." "${flags[@]}" dune-admin-amp3-linux-amd64.zip checksums.txt

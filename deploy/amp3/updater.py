@@ -1,0 +1,264 @@
+#!/usr/bin/python3 -I
+"""Host-side AMP 3 release updater. Install as root; do not run from a writable checkout."""
+import contextlib
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+ROOT = Path("/usr/local/lib/dune-admin-amp3")
+STATE = Path("/var/lib/dune-admin-amp3-update")
+REPO = "Taeleus/dune-admin"
+ASSET = "dune-admin-amp3-linux-amd64.zip"
+CHANNELS = ("stable", "development")
+FILES = {"dune-admin": 80 << 20, "amp3/monitor.sh": 256 << 10,
+         "amp3/namespace.sh": 64 << 10, "build.json": 4096}
+TAG = re.compile(r"amp3-(stable|development)-([1-9][0-9]{0,9})\Z")
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def fail(message):
+    raise RuntimeError(message)
+
+
+def trusted_dir(path):
+    s = path.lstat()
+    if not stat.S_ISDIR(s.st_mode) or s.st_uid != 0 or s.st_mode & 0o022:
+        fail("unsafe updater directory")
+
+
+def atomic_write(path, value):
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(value)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def selected():
+    p = STATE / "channel"
+    value = p.read_text().strip() if p.exists() else "stable"
+    if value not in CHANNELS:
+        fail("invalid configured channel")
+    return value
+
+
+def read_url(url, limit):
+    req = urllib.request.Request(url, headers={"User-Agent": "dune-admin-amp3-updater/1",
+                                               "Accept": "application/vnd.github+json"})
+    with OPENER.open(req, timeout=30) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        fail("release response exceeds size limit")
+    return data
+
+
+def release(channel):
+    base = "https://api.github.com/repos/" + REPO + "/releases"
+    try:
+        data = json.loads(read_url(base + ("/latest" if channel == "stable" else "?per_page=100"), 4 << 20))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    rows = [data] if channel == "stable" else data
+    candidates = []
+    for row in rows:
+        m = TAG.fullmatch(row.get("tag_name", ""))
+        if not m or m[1] != channel or row.get("draft") or bool(row.get("prerelease")) != (channel == "development"):
+            continue
+        assets = {a["name"]: a for a in row.get("assets", [])}
+        if not {ASSET, "checksums.txt"} <= assets.keys():
+            continue
+        candidates.append((int(m[2]), row["tag_name"]))
+    return max(candidates, default=None)
+
+
+def current():
+    target = (ROOT / "current").resolve(strict=True)
+    if target.parent != ROOT / "versions":
+        fail("invalid current version path")
+    trusted_dir(target)
+    return json.loads((target / "build.json").read_text())
+
+
+def info():
+    channel = selected()
+    installed = current()
+    latest = release(channel)
+    state = (STATE / "status").read_text().strip() if (STATE / "status").exists() else ""
+    return {"channel": channel, "current": "amp3-" + str(installed["run"]),
+            "latest": latest[1] if latest else "",
+            "needs_update": bool(latest and latest[0] > installed["run"]),
+            "release_url": "https://github.com/" + REPO + "/releases/tag/" + latest[1] if latest else "",
+            "message": ("No release published for this channel" if not latest else
+                        "Selected channel is older; downgrade blocked" if latest[0] < installed["run"] else ""),
+            "status": state}
+
+
+def unpack(blob, checksum, dest, tag):
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", checksum) or hashlib.sha256(blob).hexdigest() != checksum.lower():
+        fail("release archive checksum mismatch")
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        names = z.namelist()
+        if len(names) != len(set(names)):
+            fail("duplicate archive entries")
+        for name, limit in FILES.items():
+            item = z.getinfo(name)
+            mode = item.external_attr >> 16
+            if item.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG) or not 0 < item.file_size <= limit:
+                fail("invalid archive entry")
+            path = dest / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = z.read(item)
+            path.write_bytes(data)
+            path.chmod(0o644 if name == "build.json" else 0o755)
+    build = json.loads((dest / "build.json").read_text())
+    m = TAG.fullmatch(tag)
+    if not m or build.get("protocol") != 1 or build.get("run") != int(m[2]) or build.get("channel") != m[1]:
+        fail("release identity or updater protocol mismatch")
+    with (dest / "dune-admin").open("rb") as f:
+        if f.read(4) != b"\x7fELF":
+            fail("invalid Linux executable")
+    for name in ("monitor.sh", "namespace.sh"):
+        subprocess.run(["/bin/sh", "-n", str(dest / "amp3" / name)], check=True)
+
+
+def systemctl(*args, check=True):
+    return subprocess.run(["/usr/bin/systemctl", *args], check=check, timeout=90,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+
+def switch(target):
+    link = ROOT / ".current-next"
+    link.unlink(missing_ok=True)
+    link.symlink_to(target)
+    os.replace(link, ROOT / "current")
+
+
+def healthy():
+    # Probe the actual dashboard from its namespace, without touching the game.
+    for _ in range(30):
+        if systemctl("is-active", "--quiet", "dune-admin.service", "dune-admin-proxy.service", check=False) == 0:
+            p = subprocess.run(["/usr/bin/systemctl", "show", "-p", "MainPID", "--value", "dune-admin.service"],
+                               capture_output=True, text=True, timeout=10)
+            pid = p.stdout.strip()
+            if pid.isdecimal() and int(pid) > 0:
+                result = subprocess.run(["/usr/bin/nsenter", "-t", pid, "-n", "--", "/usr/bin/curl", "-fsS",
+                                         "--max-time", "3", "http://127.0.0.1:18080/"],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                if result.returncode == 0:
+                    return True
+        time.sleep(2)
+    return False
+
+
+def install():
+    channel = selected()
+    latest = release(channel)
+    if not latest or latest[0] <= current()["run"]:
+        fail("no newer approved release on selected channel")
+    run, tag = latest
+    base = "https://github.com/" + REPO + "/releases/download/" + tag + "/"
+    sums = read_url(base + "checksums.txt", 65536).decode()
+    matches = [line.split()[0] for line in sums.splitlines()
+               if len(line.split()) == 2 and line.split()[1] == ASSET]
+    if len(matches) != 1:
+        fail("release checksum missing or ambiguous")
+    blob = read_url(base + ASSET, 100 << 20)
+    versions = ROOT / "versions"
+    trusted_dir(versions)
+    old = (ROOT / "current").resolve(strict=True)
+    new = versions / tag
+    if new.exists():
+        fail("release already staged; operator inspection required")
+    with tempfile.TemporaryDirectory(dir=versions) as tmp:
+        stage = Path(tmp) / "bundle"
+        stage.mkdir(mode=0o755)
+        unpack(blob, matches[0], stage, tag)
+        stage.rename(new)
+    atomic_write(STATE / "status", "Installing " + tag)
+    timer = systemctl("is-active", "--quiet", "dune-admin-amp3-recover.timer", check=False) == 0
+    switched = False
+    try:
+        systemctl("stop", "dune-admin-amp3-recover.timer")
+        systemctl("stop", "dune-admin-proxy.service", "dune-admin.service")
+        switch(new)
+        switched = True
+        systemctl("start", "dune-admin.service", "dune-admin-proxy.service")
+        if not healthy():
+            fail("new dashboard did not become healthy")
+        atomic_write(STATE / "status", "Installed " + tag)
+    except Exception:
+        if switched:
+            systemctl("stop", "dune-admin-proxy.service", "dune-admin.service", check=False)
+            switch(old)
+        systemctl("start", "dune-admin.service", "dune-admin-proxy.service", check=False)
+        atomic_write(STATE / "status", "Update failed; previous bundle selected")
+        raise
+    finally:
+        if timer:
+            systemctl("start", "dune-admin-amp3-recover.timer", check=False)
+
+
+def main():
+    if os.geteuid() != 0:
+        fail("root required")
+    args = sys.argv[1:]
+    if args not in (["check"], ["select", "stable"], ["select", "development"], ["queue"], ["install"]):
+        fail("invalid updater operation")
+    # The dashboard shares the game network namespace. Resolve GitHub in the
+    # host namespace; only this fixed, root-owned entry point is permitted.
+    if os.readlink("/proc/self/ns/net") != os.readlink("/proc/1/ns/net"):
+        os.execv("/usr/bin/nsenter", ["nsenter", "-t", "1", "-n", "--",
+                                    "/usr/bin/python3", "-I", "/usr/local/libexec/dune-admin-amp3-updater", *args])
+    trusted_dir(ROOT)
+    trusted_dir(STATE)
+    if args == ["check"]:
+        print(json.dumps(info()))
+        return
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args[0] == "select":
+            if systemctl("is-active", "--quiet", "dune-admin-amp3-update.service", check=False) == 0:
+                fail("update already running")
+            atomic_write(STATE / "channel", args[1] + "\n")
+            print(json.dumps({"channel": args[1]}))
+        elif args == ["queue"]:
+            if systemctl("is-active", "--quiet", "dune-admin-amp3-update.service", check=False) == 0:
+                fail("update already running")
+            atomic_write(STATE / "status", "Update requested")
+            systemctl("start", "--no-block", "dune-admin-amp3-update.service")
+            print(json.dumps({"updated": True, "message": "Update queued; check status after dashboard restarts"}))
+        else:
+            install()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        # Do not expose arbitrary release bodies, headers, or local credentials.
+        print("AMP 3 updater: " + str(e), file=sys.stderr)
+        if sys.argv[1:] == ["install"]:
+            with contextlib.suppress(Exception):
+                atomic_write(STATE / "status", "Update failed; see system journal")
+        sys.exit(1)

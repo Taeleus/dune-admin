@@ -147,6 +147,12 @@ def systemctl(*args, check=True):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
 
+def update_busy():
+    p = subprocess.run(["/usr/bin/systemctl", "show", "-p", "ActiveState", "--value", "dune-admin-amp3-update.service"],
+                       capture_output=True, text=True, check=True, timeout=10)
+    return p.stdout.strip() not in ("inactive", "failed")
+
+
 def switch(target):
     link = ROOT / ".current-next"
     link.unlink(missing_ok=True)
@@ -157,7 +163,8 @@ def switch(target):
 def healthy():
     # Probe the actual dashboard from its namespace, without touching the game.
     for _ in range(30):
-        if systemctl("is-active", "--quiet", "dune-admin.service", "dune-admin-proxy.service", check=False) == 0:
+        if all(systemctl("is-active", "--quiet", unit, check=False) == 0
+               for unit in ("dune-admin.service", "dune-admin-proxy.service")):
             p = subprocess.run(["/usr/bin/systemctl", "show", "-p", "MainPID", "--value", "dune-admin.service"],
                                capture_output=True, text=True, timeout=10)
             pid = p.stdout.strip()
@@ -236,14 +243,14 @@ def main():
         print(json.dumps(info()))
         return
     with (STATE / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if args == ["install"] else fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args[0] == "select":
-            if systemctl("is-active", "--quiet", "dune-admin-amp3-update.service", check=False) == 0:
+            if update_busy():
                 fail("update already running")
             atomic_write(STATE / "channel", args[1] + "\n")
             print(json.dumps({"channel": args[1]}))
         elif args == ["queue"]:
-            if systemctl("is-active", "--quiet", "dune-admin-amp3-update.service", check=False) == 0:
+            if update_busy():
                 fail("update already running")
             atomic_write(STATE / "status", "Update requested")
             systemctl("start", "--no-block", "dune-admin-amp3-update.service")

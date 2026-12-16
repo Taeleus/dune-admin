@@ -33,7 +33,12 @@ trap 'rm -f "$sudoers"' EXIT
 printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/dune-admin-amp3-updater check, /usr/local/libexec/dune-admin-amp3-updater status, /usr/local/libexec/dune-admin-amp3-updater select stable, /usr/local/libexec/dune-admin-amp3-updater select development, /usr/local/libexec/dune-admin-amp3-updater queue\n' "$user" > "$sudoers"
 visudo -cf "$sudoers"
 install -o root -g root -m 0440 "$sudoers" /etc/sudoers.d/dune-admin-amp3-update
-systemctl stop dune-admin-amp3-recover.timer dune-admin-proxy.service dune-admin.service
+install -d -o root -g root -m 0755 /etc/systemd/system/dune-admin-proxy.service.d
+printf '[Service]\nSuccessExitStatus=143\n' > /etc/systemd/system/dune-admin-proxy.service.d/90-shutdown.conf
+systemctl daemon-reload
+systemctl stop dune-admin-amp3-recover.timer
+systemctl stop dune-admin-amp3-recover.service
+systemctl stop dune-admin-proxy.service dune-admin.service
 restore() {
     echo "Bootstrap failed. Restoring previous launch files from $backup" >&2
     systemctl stop dune-admin-proxy.service dune-admin.service || true

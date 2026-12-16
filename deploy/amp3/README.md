@@ -235,3 +235,60 @@ data, launch scripts and service definitions. Reload systemd and restart
 the original dashboard and proxy. Do not restore the game database.
 
 Do not use the upstream self-updater on a custom preview installation.
+
+
+## In-app updates and channel switching
+
+The AMP 3 build uses this fork's versioned GitHub Releases rather than the
+upstream binary-only updater. Settings → Advanced selects Stable or Development;
+the Settings footer checks the selected channel and installs the exact version
+the owner confirms. Stable releases are explicitly promoted; CI-passed feature
+branch builds are published as Development prereleases. Selecting a channel
+does not install anything.
+
+For a new versioned installation, use the checksum-verified release bundle and
+`sudo bash amp3/bootstrap-updater.sh DASHBOARD_USER`. On an installation
+already bootstrapped with the original updater (build 82/83), instead run
+`sudo bash amp3/upgrade-updater.sh DASHBOARD_USER` from the new verified
+bundle. This is a one-time host maintenance operation: it updates the root-owned
+updater and records the dashboard account, without restarting the game or
+dashboard. Do not run the bootstrap script twice. The old UI can then install
+the new Development build as a normal forward update. New installations and
+subsequent updates use the explicit version confirmation protocol.
+
+The updater allows a lower build number only when returning from Development
+to Stable, with explicit confirmation of the installed and target versions.
+It checks the dashboard persistence compatibility fingerprint in both release
+bundles, requires matching metadata, and backs up the default local
+`~/.dune-admin` directory while the dashboard is stopped. Backups are stored
+under `/var/lib/dune-admin-amp3-update/backups`, root-only, and may contain
+credentials. Nondefault config or database locations require separate operator
+backup and review. The fingerprint is a conservative guard, not proof of
+backward compatibility; maintainers must bump the persistence epoch for
+otherwise untracked format or migration changes. Older builds without the
+fingerprint are ineligible for downgrades.
+
+Application and AMP monitoring helper switch together. A previously installed
+bundle is revalidated against the published checksummed archive before reuse.
+On failed health checks the previous bundle is selected again. Automatic
+rollback does not restore dashboard data; the private backup is retained for
+operator review. AMP and the game database are never restarted or restored
+by this updater. Root updater/namespace changes still require host maintenance.
+Release checksums detect transfer corruption but are not independent signatures.
+
+### Release qualification
+
+Before merging the AMP 3 feature branch into the fork's default branch:
+verify an actual forward update, select a qualified Stable release, install a
+newer Development build, return to the older Stable build, and switch forward
+again. Verify the dashboard version, service status, database connectivity,
+broadcast and teleport after each switch. Verify unattended VM recovery and
+review rollback behavior in a disposable test installation. CI mocks alone
+are not live qualification.
+
+A maintainer may explicitly promote a tested commit before the default branch
+contains this workflow by pushing a lightweight tag
+`amp3-promote-<full-commit-sha>` pointing at that exact commit. The workflow
+rebuilds and tests it, then publishes the numbered Stable release. After the
+workflow is on main, manual workflow dispatch from main can also publish Stable.
+Never promote unqualified commits or move an already published tag.

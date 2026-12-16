@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import zipfile
 
 SOURCE = Path(__file__).resolve().parents[2] / "deploy/amp3/updater.py"
@@ -187,9 +187,53 @@ class UpdaterTests(unittest.TestCase):
                             u.install()
                         self.assertEqual((root / "current").resolve(), old)
                     self.assertTrue(old.exists())
-                    for call in ctl.call_args_list:
-                        self.assertNotIn("amp3.service", call.args)
-                        self.assertNotIn("amp3-bus.service", call.args)
+                    ctl.assert_has_calls([
+                        call("stop", "dune-admin-amp3-recover.timer"),
+                        call("stop", "dune-admin-amp3-recover.service"),
+                        call("stop", "dune-admin-proxy.service", "dune-admin.service"),
+                    ])
+                    self.assertEqual(ctl.call_args_list[-1],
+                                     call("start", "dune-admin-amp3-recover.timer", check=False))
+                    for invocation in ctl.call_args_list:
+                        self.assertNotIn("amp3.service", invocation.args)
+                        self.assertNotIn("amp3-bus.service", invocation.args)
+
+    def test_recovery_stop_failure_aborts_before_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            old = root / "versions" / "amp3-development-73"
+            old.mkdir(parents=True)
+            (old / "amp3").mkdir()
+            (old / "amp3/namespace.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+            (old / "build.json").write_text('{"protocol":1,"run":73,"channel":"development"}')
+            (root / "current").symlink_to(old)
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "channel").write_text("development")
+            (state / "request.json").write_text(json.dumps({"tag":"amp3-development-74","from_run":73,"from_channel":"development","allow_downgrade":False}))
+            blob = make_blob()
+            sums = (hashlib.sha256(blob).hexdigest() + "  " + u.ASSET).encode()
+            def fetch(url, limit):
+                if url.endswith("checksums.txt"):
+                    return sums
+                if url.endswith(u.ASSET):
+                    return blob
+                return json.dumps(row("development", 74)).encode()
+            def control(*args, **kwargs):
+                if args == ("stop", "dune-admin-amp3-recover.service"):
+                    raise RuntimeError("recovery stop failed")
+                return 0
+            with patch.object(u, "ROOT", root), patch.object(u, "STATE", state), \
+                 patch.object(u, "trusted_dir"), patch.object(u, "read_url", side_effect=fetch), \
+                 patch.object(u, "systemctl", side_effect=control) as ctl, \
+                 patch.object(u, "healthy") as health:
+                with self.assertRaisesRegex(RuntimeError, "recovery stop failed"):
+                    u.install()
+                self.assertEqual((root / "current").resolve(), old)
+                self.assertNotIn(call("stop", "dune-admin-proxy.service", "dune-admin.service"), ctl.call_args_list)
+                self.assertEqual(ctl.call_args_list[-1],
+                                 call("start", "dune-admin-amp3-recover.timer", check=False))
+                health.assert_not_called()
 
 
 if __name__ == "__main__":

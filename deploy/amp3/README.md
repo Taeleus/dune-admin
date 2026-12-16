@@ -292,3 +292,15 @@ contains this workflow by pushing a lightweight tag
 rebuilds and tests it, then publishes the numbered Stable release. After the
 workflow is on main, manual workflow dispatch from main can also publish Stable.
 Never promote unqualified commits or move an already published tag.
+
+### Host updater shutdown fix
+
+When upgrading from the original host updater, run the checksum-verified
+`amp3/upgrade-updater.sh DASHBOARD_USER` again from the corrected release.
+This installs the updated root-owned updater and a persistent proxy drop-in
+(`SuccessExitStatus=143`), then reloads systemd without restarting services.
+The script preserves the prior updater and drop-in in a private host backup.
+The updater now stops the recovery timer, then its in-flight oneshot service,
+then the dashboard and LAN proxy, in that order. It restores the recovery timer
+if it was active before the update. This prevents the recovery task from racing
+an intentional dashboard shutdown. No AMP or game service is stopped.

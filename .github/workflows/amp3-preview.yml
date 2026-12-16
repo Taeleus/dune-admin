@@ -32,10 +32,12 @@ jobs:
           sh -n deploy/amp3/monitor.sh
           sh -n deploy/amp3/namespace.sh
           bash -n deploy/amp3/bootstrap-updater.sh
-          python3 -m py_compile deploy/amp3/updater.py
+          python3 -c 'import ast; from pathlib import Path; ast.parse(Path("deploy/amp3/updater.py").read_text())'
           node --check deploy/amp3/update-widget.js
       - name: Test AMP 3 recovery and datastore selection
-        run: python3 .github/scripts/test-amp3-recovery.py
+        run: |
+          python3 .github/scripts/test-amp3-recovery.py
+          python3 .github/scripts/test-amp3-updater.py
       - run: make fmt-check
       - run: make vet
       - run: make test-race
@@ -50,8 +52,7 @@ jobs:
           make go-embed VERSION="$(cat VERSION)-amp3.${GITHUB_RUN_NUMBER}"
           mkdir -p preview/amp3
           install -m 0755 bin/dune-admin preview/dune-admin
-          cp deploy/amp3/* preview/amp3/
-          rm -rf preview/amp3/__pycache__
+          find deploy/amp3 -maxdepth 1 -type f -exec cp {} preview/amp3/ \;
           jq -n --arg channel "$RELEASE_CHANNEL" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_NUMBER" '{protocol:1,channel:$channel,run:$run,commit:$sha}' > preview/build.json
           (cd preview && sha256sum dune-admin build.json amp3/* > SHA256SUMS)
       - uses: actions/upload-artifact@v4

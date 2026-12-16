@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import stat
@@ -106,16 +107,31 @@ def local_info():
             "installed_channel": installed["channel"], "status": state}
 
 
+def eligible(installed, candidate, channel):
+    if not candidate:
+        return False
+    run, _ = candidate
+    return run > installed['run'] or (channel != installed.get('channel') and run != installed['run'])
+
+
+def compatible(installed, target):
+    # Missing metadata is intentionally not compatible with a downgrade.
+    digest = installed.get('data_compatibility', '')
+    return bool(re.fullmatch(r'[a-f0-9]{64}', digest) and digest == target.get('data_compatibility'))
+
+
 def info():
     local = local_info()
     channel = local["channel"]
     installed = current()
     latest = release(channel)
     return {**local, "latest": latest[1] if latest else "",
-            "needs_update": bool(latest and latest[0] > installed["run"]),
+            "needs_update": eligible(installed, latest, channel),
+            "downgrade": bool(latest and latest[0] < installed["run"] and eligible(installed, latest, channel)),
             "release_url": "https://github.com/" + REPO + "/releases/tag/" + latest[1] if latest else "",
             "message": ("No release published for this channel" if not latest else
-                        "Selected channel is older; downgrade blocked" if latest[0] < installed["run"] else "")}
+                        "Same-channel downgrade blocked" if latest[0] < installed["run"] and not eligible(installed, latest, channel) else
+                        "Older channel build; compatibility check and dashboard backup required" if latest[0] < installed["run"] else "")}
 
 
 def unpack(blob, checksum, dest, tag):
@@ -182,13 +198,45 @@ def healthy():
     return False
 
 
+def backup_dashboard(tag):
+    # Run tar as the dashboard user, never traverse user-owned paths as root.
+    # The archive (which may contain credentials) stays root-only on this host.
+    user = (STATE / "dashboard-user").read_text().strip()
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
+        fail("invalid dashboard backup account")
+    account = pwd.getpwnam(user)
+    if account.pw_uid == 0 or not os.path.isabs(account.pw_dir):
+        fail("invalid dashboard backup account")
+    directory = STATE / "backups"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    trusted_dir(directory)
+    if directory.stat().st_mode & 0o077:
+        fail("dashboard backup directory must be private")
+    fd, path = tempfile.mkstemp(prefix=tag + "-", suffix=".tar.gz", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            subprocess.run(["/usr/sbin/runuser", "-u", user, "--", "/usr/bin/tar",
+                            "-C", account.pw_dir, "-czf", "-", "--", ".dune-admin"],
+                           stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=180)
+            output.flush()
+            os.fsync(output.fileno())
+        if not os.path.getsize(path):
+            fail("empty dashboard backup")
+    except Exception:
+        os.unlink(path)
+        raise
+    return path
+
+
 def install():
     channel = selected()
     request = json.loads((STATE / "request.json").read_text())
     tag = request["tag"]
     m = TAG.fullmatch(tag)
-    if not m or m[1] != channel or int(m[2]) <= current()["run"]:
-        fail("no newer approved release on selected channel")
+    installed = current()
+    if not m or m[1] != channel or not eligible(installed, (int(m[2]), tag), channel):
+        fail("no eligible approved release on selected channel")
+    downgrade = int(m[2]) < installed["run"]
     # Recheck the pinned release before downloading; a removed release fails closed.
     meta = json.loads(read_url("https://api.github.com/repos/" + REPO + "/releases/tags/" + tag, 4 << 20))
     if meta.get("tag_name") != tag or meta.get("draft") or bool(meta.get("prerelease")) != (channel == "development"):
@@ -204,8 +252,6 @@ def install():
     trusted_dir(versions)
     old = (ROOT / "current").resolve(strict=True)
     new = versions / tag
-    if new.exists():
-        fail("release already staged; operator inspection required")
     with tempfile.TemporaryDirectory(dir=versions) as tmp:
         stage = Path(tmp) / "bundle"
         stage.mkdir(mode=0o755)
@@ -214,13 +260,27 @@ def install():
         # Namespace changes require a separately reviewed host maintenance step.
         if (stage / "amp3/namespace.sh").read_bytes() != (old / "amp3/namespace.sh").read_bytes():
             fail("root namespace helper changed; manual operator upgrade required")
-        stage.rename(new)
+        if downgrade and not compatible(installed, json.loads((stage / "build.json").read_text())):
+            fail("downgrade blocked: dashboard data compatibility differs or is unknown")
+        if new.exists():
+            trusted_dir(new)
+            # Revalidate the already installed version against the freshly
+            # downloaded, checksum-verified bundle before switching back.
+            for name in FILES:
+                p = new / name
+                st = p.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022 or p.read_bytes() != (stage / name).read_bytes():
+                    fail("existing staged release differs from published bundle")
+        else:
+            stage.rename(new)
     atomic_write(STATE / "status", "Installing " + tag)
     timer = systemctl("is-active", "--quiet", "dune-admin-amp3-recover.timer", check=False) == 0
     switched = False
     try:
         systemctl("stop", "dune-admin-amp3-recover.timer")
         systemctl("stop", "dune-admin-proxy.service", "dune-admin.service")
+        if downgrade:
+            backup_dashboard(tag)
         switch(new)
         switched = True
         systemctl("start", "dune-admin.service", "dune-admin-proxy.service")
@@ -266,8 +326,8 @@ def main():
             if update_busy():
                 fail("update already running")
             candidate = release(selected())
-            if not candidate or candidate[0] <= current()["run"]:
-                fail("no newer release on selected channel")
+            if not eligible(current(), candidate, selected()):
+                fail("no eligible release on selected channel")
             atomic_write(STATE / "request.json", json.dumps({"tag": candidate[1]}))
             atomic_write(STATE / "status", "Update requested: " + candidate[1])
             systemctl("start", "--no-block", "dune-admin-amp3-update.service")

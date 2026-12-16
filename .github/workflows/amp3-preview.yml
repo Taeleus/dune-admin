@@ -49,6 +49,7 @@ jobs:
       - run: make vet
       - run: make test-race
       - run: make gosec
+      - run: make vulncheck
       - name: Build with matching upstream frontend
         run: |
           curl -fsSL -o /tmp/dune-admin-web-dist.tar.gz "https://github.com/Icehunter/dune-admin/releases/download/v$(cat VERSION)/dune-admin-web-dist.tar.gz"

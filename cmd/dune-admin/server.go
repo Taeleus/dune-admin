@@ -123,6 +123,8 @@ func buildMux() *http.ServeMux {
 	handleAPI(mux, "POST /api/v1/discover", capServerControl, handleDiscover)
 	handleAPI(mux, "GET /api/v1/update/check", capServerRead, handleUpdateCheck)
 	handleAPI(mux, "POST /api/v1/update/apply", capServerControl, handleUpdateApply)
+	handleAPI(mux, "GET /api/v1/update/channel", capServerControl, handleAMP3UpdateChannel)
+	handleAPI(mux, "POST /api/v1/update/channel", capServerControl, handleAMP3UpdateChannel)
 
 	// ── server settings (UserGame.ini / UserOverrides.ini) ────────────────
 	handleAPI(mux, "GET /api/v1/server-settings", capConfigRead, handleGetServerSettings)

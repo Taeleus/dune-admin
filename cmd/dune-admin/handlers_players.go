@@ -391,6 +391,20 @@ func handleGiveItem(w http.ResponseWriter, r *http.Request) {
 	// Schematics and augment items are excluded — their quality_level must be
 	// stored explicitly in the DB; the RMQ command has no grade field.
 	if quality == 0 && !itemNeedsDBPath(req.Template) {
+		if c, ok := controlFromCtx(r).(*ampControl); ok && c.isAMP3() {
+			pool := dbFromCtx(r)
+			flsID, err := flsIDFromActorIDPool(r.Context(), pool, req.PlayerID)
+			if err != nil {
+				jsonErr(w, fmt.Errorf("resolve player: %w", err), http.StatusNotFound)
+				return
+			}
+			if err := checkInventoryCapacityPool(r.Context(), pool, req.PlayerID, req.Template, req.Qty); err != nil {
+				jsonErr(w, err, http.StatusBadRequest)
+				return
+			}
+			handleAMP3GameCommand(w, r, map[string]any{"ServerCommand": "AddItemToInventory", "PlayerId": flsID, "ItemName": req.Template, "Quantity": req.Qty, "Durability": 1.0})
+			return
+		}
 		if tryGiveItemViaRMQ(w, dbFromCtx(r), req.PlayerID, req.Template, req.Qty) {
 			return
 		}

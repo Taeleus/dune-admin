@@ -185,10 +185,16 @@ def healthy():
 
 def install():
     channel = selected()
-    latest = release(channel)
-    if not latest or latest[0] <= current()["run"]:
+    request = json.loads((STATE / "request.json").read_text())
+    tag = request["tag"]
+    m = TAG.fullmatch(tag)
+    if not m or m[1] != channel or int(m[2]) <= current()["run"]:
         fail("no newer approved release on selected channel")
-    run, tag = latest
+    run = int(m[2])
+    # Recheck the pinned release before downloading; a removed release fails closed.
+    meta = json.loads(read_url("https://api.github.com/repos/" + REPO + "/releases/tags/" + tag, 4 << 20))
+    if meta.get("tag_name") != tag or meta.get("draft") or bool(meta.get("prerelease")) != (channel == "development"):
+        fail("release no longer eligible")
     base = "https://github.com/" + REPO + "/releases/download/" + tag + "/"
     sums = read_url(base + "checksums.txt", 65536).decode()
     matches = [line.split()[0] for line in sums.splitlines()
@@ -257,9 +263,13 @@ def main():
         elif args == ["queue"]:
             if update_busy():
                 fail("update already running")
-            atomic_write(STATE / "status", "Update requested")
+            candidate = release(selected())
+            if not candidate or candidate[0] <= current()["run"]:
+                fail("no newer release on selected channel")
+            atomic_write(STATE / "request.json", json.dumps({"tag": candidate[1]}))
+            atomic_write(STATE / "status", "Update requested: " + candidate[1])
             systemctl("start", "--no-block", "dune-admin-amp3-update.service")
-            print(json.dumps({"updated": True, "message": "Update queued; check status after dashboard restarts"}))
+            print(json.dumps({"updated": True, "version": candidate[1], "message": "Update queued; check status after dashboard restarts"}))
         else:
             install()
 

@@ -164,7 +164,7 @@ def unpack(blob, checksum, dest, tag):
 
 def systemctl(*args, check=True):
     return subprocess.run(["/usr/bin/systemctl", *args], check=check, timeout=90,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+                          stdout=subprocess.DEVNULL).returncode
 
 
 def update_busy():
@@ -297,7 +297,11 @@ def install():
     timer = systemctl("is-active", "--quiet", "dune-admin-amp3-recover.timer", check=False) == 0
     switched = False
     try:
+        # Disarm the timer first, then wait for any in-flight recovery job
+        # to stop before touching the dashboard. Stopping a timer alone
+        # does not stop its triggered service.
         systemctl("stop", "dune-admin-amp3-recover.timer")
+        systemctl("stop", "dune-admin-amp3-recover.service")
         systemctl("stop", "dune-admin-proxy.service", "dune-admin.service")
         if downgrade:
             backup_dashboard(tag)

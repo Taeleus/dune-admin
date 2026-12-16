@@ -51,7 +51,8 @@
     function sync() {
       check.disabled = busy;
       apply.hidden = !candidate?.needs_update;
-      apply.disabled = busy || !candidate?.needs_update;
+      apply.disabled = busy || !candidate?.needs_update || candidate?.confirmation_protocol !== 1;
+      apply.textContent = candidate?.downgrade ? "Return to Stable" : "Install Update";
       if (channel) {
         channel.disabled = busy || !current;
         if (current) channel.value = current.channel;
@@ -63,6 +64,7 @@
         'Installed: ' + (result.current || 'Unknown') + (result.installed_channel ? ' (' + result.installed_channel + ')' : ''),
         result.latest ? 'Available: ' + result.latest : '',
         result.message || (result.latest && !result.needs_update ? 'Up to date' : ''),
+        result.needs_update && result.confirmation_protocol !== 1 ? 'Host updater requires the one-time compatibility upgrade.' : '',
         result.status || ''
       ].filter(Boolean).join('\n');
     }
@@ -92,8 +94,13 @@
     }));
 
     apply.addEventListener('click', () => run(async () => {
-      if (!candidate?.needs_update || !confirm('Install the latest ' + current.channel + ' release? Dune Admin will restart; the game will not.')) return;
-      const result = await api('apply', 'POST', {});
+      if (!candidate?.needs_update || candidate.confirmation_protocol !== 1) return;
+      const confirmation = {target: candidate.latest, current: candidate.current, allow_downgrade: candidate.downgrade === true};
+      const prompt = confirmation.allow_downgrade
+        ? 'Return to Stable: ' + confirmation.current + ' → ' + confirmation.target + '? The updater checks dashboard data compatibility and creates a private backup before switching.'
+        : 'Install ' + confirmation.target + ' over ' + confirmation.current + '?';
+      if (!confirm(prompt + ' Dune Admin will restart; the game will not.')) return;
+      const result = await api('apply', 'POST', confirmation);
       candidate = null;
       sync();
       const match = /^amp3-(stable|development)-([0-9]+)$/.exec(result.version || '');
@@ -159,14 +166,14 @@
         element('option', text, channel).value = value;
       }
       element('p', 'Stable: manually promoted releases. Development: CI-passed preview builds. Source: Taeleus/dune-admin.', section);
-      element('p', 'Channel changes are saved immediately. Use Check for Updates in the Settings footer. Older releases are not installed automatically.', section);
+      element('p', 'Channel changes are saved immediately. Use Check for Updates in the Settings footer. Returning from Development to an older Stable build requires explicit confirmation and compatible dashboard data.', section);
       channel.addEventListener('change', () => {
         const chosen = channel.value;
         run(async () => {
-        if (chosen === 'development' && !confirm('Development releases contain experimental code. Switch channels?')) return;
-        candidate = null;
-        await api('channel', 'POST', {channel: chosen});
-        localStorage.removeItem('dune_update_cache');
+          if (chosen === 'development' && !confirm('Development releases contain experimental code. Switch channels?')) return;
+          candidate = null;
+          await api('channel', 'POST', {channel: chosen});
+          localStorage.removeItem('dune_update_cache');
           await load();
         });
       });

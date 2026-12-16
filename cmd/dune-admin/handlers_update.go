@@ -440,7 +440,7 @@ func scheduleRestart(bin string) {
 // @Router /api/v1/update/apply [post]
 func handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if amp3UpdateMode() {
-		handleAMP3UpdateOperation(w, r, "queue")
+		handleAMP3UpdateApply(w, r)
 		return
 	}
 	exe, err := os.Executable()

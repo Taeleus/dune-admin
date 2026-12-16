@@ -11,7 +11,9 @@ import (
 	"time"
 )
 
-var amp3TeleportPlayerID = regexp.MustCompile("^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})$")
+// FLS IDs are opaque account identifiers, not necessarily UUIDs. The handler
+// verifies the exact ID against the selected server database before publishing.
+var amp3TeleportPlayerID = regexp.MustCompile("^[A-Za-z0-9_.:@+/=-]{1,128}$")
 
 func amp3TeleportArgs(command, player string, x, y, z float64) ([]string, error) {
 	if command != "TeleportTo" && command != "TeleportToExact" {

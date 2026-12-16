@@ -1,11 +1,14 @@
-#amp3-update-widget{position:fixed;bottom:16px;right:16px;z-index:1000;color:#f5e9dc;font:14px system-ui,sans-serif}
-#amp3-update-widget section{position:absolute;right:0;bottom:48px;width:min(370px,calc(100vw - 32px));padding:18px;background:#201513;border:1px solid #9c4a36;border-radius:9px;box-shadow:0 8px 30px #0009}
-#amp3-update-widget section[hidden]{display:none}
-#amp3-update-widget h2{font-size:18px;margin:0 0 14px;color:#ffe3cc}
-#amp3-update-widget label{display:block;font-weight:600}
-#amp3-update-widget select{display:block;width:100%;margin:6px 0 12px;background:#33231e;border:1px solid #a36d56;color:#f5e9dc;padding:8px;border-radius:4px}
-#amp3-update-widget p{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0;line-height:1.4}
-#amp3-update-widget .amp3-update-help{font-size:12px;color:#d7b9a7}
-#amp3-update-widget button{background:#6c2b22;color:#fff;border:1px solid #ba6751;padding:9px 12px;border-radius:5px;cursor:pointer}
-#amp3-update-widget button:disabled{opacity:.45;cursor:default}
-#amp3-update-widget .amp3-update-actions{display:flex;gap:6px;flex-wrap:wrap}
+/* AMP 3 updater extension: scoped to the global Settings dialog. */
+[data-amp3-native-update]{display:none!important}
+.amp3-settings-update-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.amp3-settings-update-footer button,.amp3-settings-update-channel select{font:inherit;color:inherit;border:1px solid #8d493d;background:#39201b;border-radius:4px;padding:7px 12px}
+.amp3-settings-update-footer button{cursor:pointer;font-size:12px}
+.amp3-settings-update-footer button[data-primary]{background:#a12f28;border-color:#c64b3f;color:#fff}
+.amp3-settings-update-footer button:disabled,.amp3-settings-update-channel select:disabled{opacity:.5;cursor:default}
+.amp3-settings-update-footer button:focus-visible,.amp3-settings-update-channel select:focus-visible{outline:2px solid #d68a6d;outline-offset:2px}
+.amp3-settings-update-status{font-size:11px;line-height:1.4;max-width:36ch;white-space:pre-line;overflow-wrap:anywhere;color:var(--muted,#c5a89b)}
+.amp3-settings-update-channel{border:1px solid #6c382d;background:color-mix(in srgb,#2c1613 65%,transparent);border-radius:4px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.amp3-settings-update-channel h3{margin:0;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--accent,#d36d5a)}
+.amp3-settings-update-channel label{font-size:13px;display:flex;flex-direction:column;gap:6px;max-width:360px}
+.amp3-settings-update-channel p{margin:0;font-size:12px;line-height:1.45;color:var(--muted,#c5a89b)}
+.amp3-settings-update-channel select{width:100%;max-width:360px}

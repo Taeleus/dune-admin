@@ -121,11 +121,30 @@ class UpdaterTests(unittest.TestCase):
                         u.install()
                         backup.assert_called_once_with("amp3-stable-85")
                         self.assertEqual((root / "current").resolve().name, "amp3-stable-85")
-                        # Switch to the newer version then return to an already staged stable.
+                        # CI runs as an ordinary user, not the root updater.
+                        # Simulate root ownership ONLY for the staged fixture
+                        # files; retain real file modes and contents so reuse
+                        # still exercises the production integrity checks.
+                        staged = root / "versions" / "amp3-stable-85"
+                        real_lstat = Path.lstat
+                        def fixture_lstat(path, *args, **kwargs):
+                            st = real_lstat(path, *args, **kwargs)
+                            if path in {staged / name for name in u.FILES}:
+                                from types import SimpleNamespace
+                                return SimpleNamespace(st_mode=st.st_mode, st_uid=0)
+                            return st
                         u.switch(old)
-                        u.install()
-                        self.assertEqual((root / "current").resolve().name, "amp3-stable-85")
-                        self.assertEqual(backup.call_count, 2)
+                        with patch.object(Path, "lstat", fixture_lstat):
+                            u.install()
+                            self.assertEqual((root / "current").resolve(), staged)
+                            self.assertEqual(backup.call_count, 2)
+                            # A modified staged executable must never be reused.
+                            u.switch(old)
+                            (staged / "dune-admin").write_bytes(b"tampered")
+                            with self.assertRaisesRegex(RuntimeError, "differs from published bundle"):
+                                u.install()
+                            self.assertEqual((root / "current").resolve(), old)
+                            self.assertEqual(backup.call_count, 2)
                     else:
                         with self.assertRaises(RuntimeError):
                             u.install()

@@ -1,0 +1,11 @@
+#amp3-update-widget{position:fixed;bottom:16px;right:16px;z-index:1000;color:#f5e9dc;font:14px system-ui,sans-serif}
+#amp3-update-widget section{position:absolute;right:0;bottom:48px;width:min(370px,calc(100vw - 32px));padding:18px;background:#201513;border:1px solid #9c4a36;border-radius:9px;box-shadow:0 8px 30px #0009}
+#amp3-update-widget section[hidden]{display:none}
+#amp3-update-widget h2{font-size:18px;margin:0 0 14px;color:#ffe3cc}
+#amp3-update-widget label{display:block;font-weight:600}
+#amp3-update-widget select{display:block;width:100%;margin:6px 0 12px;background:#33231e;border:1px solid #a36d56;color:#f5e9dc;padding:8px;border-radius:4px}
+#amp3-update-widget p{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0;line-height:1.4}
+#amp3-update-widget .amp3-update-help{font-size:12px;color:#d7b9a7}
+#amp3-update-widget button{background:#6c2b22;color:#fff;border:1px solid #ba6751;padding:9px 12px;border-radius:5px;cursor:pointer}
+#amp3-update-widget button:disabled{opacity:.45;cursor:default}
+#amp3-update-widget .amp3-update-actions{display:flex;gap:6px;flex-wrap:wrap}

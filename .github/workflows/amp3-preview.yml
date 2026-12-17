@@ -41,6 +41,7 @@ jobs:
           bash -n deploy/amp3/upgrade-updater.sh
           python3 -c 'import ast; from pathlib import Path; ast.parse(Path("deploy/amp3/updater.py").read_text())'
           node --check deploy/amp3/update-widget.js
+          node --check deploy/amp3/mobile-navigation.js
       - name: Test AMP 3 recovery and datastore selection
         run: |
           python3 .github/scripts/test-amp3-recovery.py
@@ -56,7 +57,9 @@ jobs:
           tar -xzf /tmp/dune-admin-web-dist.tar.gz -C cmd/dune-admin
           install -m 0644 deploy/amp3/update-widget.js cmd/dune-admin/dist/amp3-update-widget.js
           install -m 0644 deploy/amp3/update-widget.css cmd/dune-admin/dist/amp3-update-widget.css
-          python3 -c 'from pathlib import Path; p=Path("cmd/dune-admin/dist/index.html"); s=p.read_text(); assert "</head>" in s; p.write_text(s.replace("</head>", "<link rel=\"stylesheet\" href=\"/amp3-update-widget.css\"><script defer src=\"/amp3-update-widget.js\"></script></head>", 1))'
+          install -m 0644 deploy/amp3/mobile-navigation.js cmd/dune-admin/dist/amp3-mobile-navigation.js
+          install -m 0644 deploy/amp3/mobile-navigation.css cmd/dune-admin/dist/amp3-mobile-navigation.css
+          python3 -c 'from pathlib import Path; p=Path("cmd/dune-admin/dist/index.html"); s=p.read_text(); assert "</head>" in s; p.write_text(s.replace("</head>", "<link rel=\"stylesheet\" href=\"/amp3-update-widget.css\"><script defer src=\"/amp3-update-widget.js\"></script><link rel=\"stylesheet\" href=\"/amp3-mobile-navigation.css\"><script defer src=\"/amp3-mobile-navigation.js\"></script></head>", 1))'
           make go-embed VERSION="$(cat VERSION)-amp3.${GITHUB_RUN_NUMBER}"
           mkdir -p preview/amp3
           install -m 0755 bin/dune-admin preview/dune-admin

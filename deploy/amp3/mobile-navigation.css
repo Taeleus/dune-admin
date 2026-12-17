@@ -1,0 +1,89 @@
+/* Restore access to the app's real navigation on compact AMP 3 viewports.
+ * Keep the desktop layout unchanged; never hide administrative controls.
+ */
+.amp3-mobile-nav{display:none}
+@media (max-width:1100px){
+  .app-layout__header .navbar,
+  .app-layout__header .navbar__header{
+    min-width:0;
+    max-width:100%;
+    height:auto!important;
+  }
+  .app-layout__header .navbar__header{
+    flex-wrap:wrap!important;
+    gap:8px!important;
+    padding:8px 12px!important;
+    min-height:44px;
+  }
+  .app-layout__header .navbar__header>div{
+    min-width:0;
+    max-width:100%;
+    flex-wrap:wrap;
+  }
+  .app-layout__header .navbar__content{
+    flex-wrap:wrap!important;
+    min-width:0;
+    max-width:100%;
+    gap:6px!important;
+  }
+  .app-layout__header .navbar__spacer{display:none}
+}
+@media (max-width:767.98px){
+  .app-layout__header .navbar__content{
+    flex-basis:100%;
+    justify-content:flex-start;
+  }
+  .amp3-mobile-nav{
+    display:block;
+    flex:0 0 auto;
+    max-width:100%;
+    color:var(--foreground);
+  }
+  .amp3-mobile-nav[open]{flex-basis:100%}
+  .amp3-mobile-nav summary{
+    display:flex;
+    align-items:center;
+    min-height:44px;
+    width:max-content;
+    padding:6px 12px;
+    border:1px solid var(--border);
+    border-radius:var(--radius,4px);
+    background:var(--surface);
+    color:var(--foreground);
+    cursor:pointer;
+    list-style:none;
+    font-weight:600;
+  }
+  .amp3-mobile-nav summary::-webkit-details-marker{display:none}
+  .amp3-mobile-nav nav{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));
+    gap:4px;
+    max-height:40vh;
+    max-height:40dvh;
+    overflow-y:auto;
+    padding:6px 0;
+    overscroll-behavior:contain;
+  }
+  .amp3-mobile-nav:not([open]) nav{display:none}
+  .amp3-mobile-nav nav a{
+    display:flex;
+    align-items:center;
+    min-height:44px;
+    padding:7px 10px;
+    border:1px solid var(--border);
+    color:var(--foreground);
+    background:var(--surface);
+    text-decoration:none;
+    overflow-wrap:anywhere;
+  }
+  .amp3-mobile-nav nav a[aria-current="page"]{
+    border-color:var(--accent);
+    color:var(--accent);
+  }
+  .amp3-mobile-nav summary:focus-visible,
+  .amp3-mobile-nav nav a:focus-visible{
+    outline:2px solid var(--focus,var(--accent));
+    outline-offset:2px;
+  }
+}

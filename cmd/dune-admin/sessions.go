@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,78 +75,32 @@ func initSessionSchema(db *sql.DB) error {
 	return nil
 }
 
-// closeOrphanedSessions marks sessions left open by a previous run. Duration
-// is set to 0 since we don't know when the player actually logged off.
+// closeOrphanedSessions seals open observations at their durable checkpoint,
+// never at the shutdown wall clock. Legacy rows without one retain zero.
 func closeOrphanedSessions(db *sql.DB, serverID int) error {
-	_, err := db.Exec(`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := db.ExecContext(ctx, `
 		UPDATE play_sessions
-		SET ended_at = started_at, duration_secs = 0
+		SET ended_at = COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', started_at,
+			printf('+%d seconds', MAX(COALESCE(duration_secs, 0), 0))), started_at),
+		    duration_secs = MAX(COALESCE(duration_secs, 0), 0)
 		WHERE server_id = ? AND ended_at IS NULL
 	`, serverID)
 	return err
 }
 
-// recordSessions compares onlineIDs against currently open sessions in the
-// SQLite store and opens/closes sessions as needed.
+// recordSessions is the observation-only entry point (no native timestamps).
 func recordSessions(ctx context.Context, onlineIDs []int64, db *sql.DB, serverID int) error {
-	openSessions, err := queryOpenSessions(ctx, db, serverID)
-	if err != nil {
-		return err
-	}
-
-	onlineSet := make(map[int64]bool, len(onlineIDs))
+	observations := make([]sessionObservation, 0, len(onlineIDs))
 	for _, id := range onlineIDs {
-		onlineSet[id] = true
+		observations = append(observations, sessionObservation{accountID: id, online: true})
 	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	for _, id := range onlineIDs {
-		if !openSessions[id] {
-			if _, err := db.ExecContext(ctx,
-				`INSERT INTO play_sessions(server_id, account_id, started_at) VALUES(?, ?, ?)`,
-				serverID, id, now,
-			); err != nil {
-				return fmt.Errorf("start session for account %d: %w", id, err)
-			}
-		}
-	}
-
-	for id := range openSessions {
-		if !onlineSet[id] {
-			if _, err := db.ExecContext(ctx, `
-				UPDATE play_sessions
-				SET ended_at = ?,
-				    duration_secs = CAST((julianday(?) - julianday(started_at)) * 86400 AS INTEGER)
-				WHERE server_id = ? AND account_id = ? AND ended_at IS NULL`,
-				now, now, serverID, id,
-			); err != nil {
-				return fmt.Errorf("close session for account %d: %w", id, err)
-			}
-		}
-	}
-
-	return nil
+	return recordSessionObservations(ctx, observations, db, serverID, time.Now())
 }
 
-func queryOpenSessions(ctx context.Context, db *sql.DB, serverID int) (map[int64]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT account_id FROM play_sessions WHERE server_id = ? AND ended_at IS NULL`, serverID)
-	if err != nil {
-		return nil, fmt.Errorf("query open sessions: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	open := make(map[int64]bool)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan open session: %w", err)
-		}
-		open[id] = true
-	}
-	return open, rows.Err()
-}
-
+// Stats include checkpointed active spans; zero-duration legacy rows remain in
+// history but cannot usefully contribute to the measured session average.
 func getSessionStats(ctx context.Context, db *sql.DB, serverID int, accountID int64) (sessionStats, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT
@@ -153,7 +108,7 @@ func getSessionStats(ctx context.Context, db *sql.DB, serverID int, accountID in
 			COUNT(*),
 			COALESCE(AVG(duration_secs), 0.0)
 		FROM play_sessions
-		WHERE server_id = ? AND account_id = ? AND ended_at IS NOT NULL
+		WHERE server_id = ? AND account_id = ? AND duration_secs > 0
 	`, serverID, accountID)
 
 	var stats sessionStats
@@ -169,17 +124,21 @@ func getSessionStats(ctx context.Context, db *sql.DB, serverID int, accountID in
 // cancel func that stops the poller. Errors are logged, not fatal.
 func startSessionTracking() context.CancelFunc {
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := initSessionPoller(ctx); err != nil {
+	var wg sync.WaitGroup
+	if err := initSessionPoller(ctx, &wg); err != nil {
 		componentLog("sessions").Warn().Err(err).Msg("session tracker init failed")
 	}
-	return cancel
+	return func() {
+		cancel()
+		wg.Wait()
+	}
 }
 
 // initSessionPoller initialises the session database and starts one background
 // polling goroutine per registered server. When globalStore is available the
 // unified handle is used directly; otherwise a dedicated file is opened (legacy
 // / test mode). Skips gracefully when no servers have a DB connection.
-func initSessionPoller(ctx context.Context) error {
+func initSessionPoller(ctx context.Context, wg *sync.WaitGroup) error {
 	var sdb *sql.DB
 	if globalStore != nil {
 		sdb = globalStore
@@ -199,10 +158,15 @@ func initSessionPoller(ctx context.Context) error {
 			serverLog("sessions", sc).Info().Msg("session poller: DB not connected, skipping")
 			continue
 		}
-		if err := closeOrphanedSessions(sdb, sc.StoreScope); err != nil {
-			serverLog("sessions", sc).Warn().Err(err).Msg("session poller: close orphaned sessions failed")
-		}
-		go startSessionPoller(ctx, sc.DB, sdb, sc.StoreScope, 5*time.Minute)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			startSessionPoller(ctx, sc.DB, sdb, sc.StoreScope, sessionObservationInterval)
+		}()
+		go func() {
+			defer wg.Done()
+			startSnapshotPoller(ctx, sc.DB, sdb, sc.StoreScope)
+		}()
 		started++
 	}
 	if started == 0 {
@@ -215,6 +179,7 @@ type sessionRecord struct {
 	StartedAt    string `json:"started_at"`
 	EndedAt      string `json:"ended_at"`
 	DurationSecs int64  `json:"duration_secs"`
+	Active       bool   `json:"active,omitempty"`
 }
 
 func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID int64, limit int) ([]sessionRecord, error) {
@@ -223,9 +188,9 @@ func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID 
 	// permanently return the oldest rows once the account exceeds the cap.
 	rows, err := db.QueryContext(ctx, `
 		SELECT started_at, ended_at, duration_secs FROM (
-			SELECT started_at, ended_at, duration_secs
+			SELECT started_at, ended_at, COALESCE(duration_secs, 0) AS duration_secs
 			FROM play_sessions
-			WHERE server_id = ? AND account_id = ? AND ended_at IS NOT NULL
+			WHERE server_id = ? AND account_id = ? AND (ended_at IS NOT NULL OR duration_secs IS NOT NULL)
 			ORDER BY started_at DESC
 			LIMIT ?
 		) ORDER BY started_at ASC
@@ -238,8 +203,20 @@ func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID 
 	var out []sessionRecord
 	for rows.Next() {
 		var r sessionRecord
-		if err := rows.Scan(&r.StartedAt, &r.EndedAt, &r.DurationSecs); err != nil {
+		var end sql.NullString
+		if err := rows.Scan(&r.StartedAt, &end, &r.DurationSecs); err != nil {
 			return nil, fmt.Errorf("scan session record: %w", err)
+		}
+		r.EndedAt = end.String
+		if !end.Valid {
+			// For active spans the end field is the last confirmed observation.
+			// Mark them explicitly so consumers do not mistake this for logout.
+			start, err := time.Parse(time.RFC3339, r.StartedAt)
+			if err != nil {
+				return nil, fmt.Errorf("parse active session start: %w", err)
+			}
+			r.EndedAt = start.Add(time.Duration(r.DurationSecs) * time.Second).UTC().Format(time.RFC3339)
+			r.Active = true
 		}
 		out = append(out, r)
 	}
@@ -397,17 +374,31 @@ func getDailySnapshots(ctx context.Context, db *sql.DB, serverID int, days int) 
 	return out, nil
 }
 
-func pollOnce(ctx context.Context, pool *pgxpool.Pool, db *sql.DB, serverID int) {
-	onlineIDs, err := cmdFetchOnlineAccountIDs(ctx, pool)
+func pollSessionState(ctx context.Context, pool *pgxpool.Pool, db *sql.DB, serverID int) {
+	pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	observations, err := cmdFetchSessionObservations(pollCtx, pool)
 	if err != nil {
 		componentLog("sessions").Warn().Int("server_id", serverID).Err(err).Msg("session poller: fetch online players failed")
 		return
 	}
-	if err := recordSessions(ctx, onlineIDs, db, serverID); err != nil {
+	if err := recordSessionObservations(pollCtx, observations, db, serverID, time.Now()); err != nil {
 		componentLog("sessions").Warn().Int("server_id", serverID).Err(err).Msg("session poller: record sessions failed")
 	}
+}
+
+func pollOnce(ctx context.Context, pool *pgxpool.Pool, db *sql.DB, serverID int) {
+	observations, err := cmdFetchSessionObservations(ctx, pool)
+	if err != nil {
+		componentLog("sessions").Warn().Int("server_id", serverID).Err(err).Msg("session poller: fetch online players failed")
+		return
+	}
 	snappedAt := time.Now().UTC().Format(time.RFC3339)
-	for _, accountID := range onlineIDs {
+	for _, o := range observations {
+		if !o.online {
+			continue
+		}
+		accountID := o.accountID
 		snap, err := cmdFetchPlayerSnapshot(ctx, pool, accountID, snappedAt)
 		if err != nil {
 			componentLog("sessions").Warn().Int("server_id", serverID).Int64("account_id", accountID).Err(err).Msg("session poller: snapshot failed")
@@ -451,6 +442,27 @@ func runSnapshotPrune(ctx context.Context, db *sql.DB, serverID int) {
 func startSessionPoller(ctx context.Context, pool *pgxpool.Pool, db *sql.DB, serverID int, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	// Seal checkpoints on orderly shutdown before the store is closed. This
+	// also protects the accumulated time if the next binary is an older build.
+	defer func() {
+		if err := closeOrphanedSessions(db, serverID); err != nil {
+			componentLog("sessions").Warn().Int("server_id", serverID).Err(err).Msg("session poller: seal checkpoints failed")
+		}
+	}()
+	pollSessionState(ctx, pool, db, serverID)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pollSessionState(ctx, pool, db, serverID)
+		}
+	}
+}
+
+func startSnapshotPoller(ctx context.Context, pool *pgxpool.Pool, db *sql.DB, serverID int) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
 	// Retention runs once at startup and then daily — cheap enough to keep off
 	// the 5-minute poll path.
 	runSnapshotPrune(ctx, db, serverID)
@@ -475,11 +487,11 @@ type activityPoint struct {
 	Count int64  `json:"count"`
 }
 
-// getServerPlaytimeSecs sums completed-session duration across all players.
+// getServerPlaytimeSecs sums confirmed duration, including active checkpoints.
 func getServerPlaytimeSecs(ctx context.Context, db *sql.DB, serverID int) (int64, error) {
 	var total int64
 	row := db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(duration_secs), 0) FROM play_sessions WHERE server_id = ? AND ended_at IS NOT NULL`,
+		`SELECT COALESCE(SUM(duration_secs), 0) FROM play_sessions WHERE server_id = ? AND duration_secs > 0`,
 		serverID)
 	if err := row.Scan(&total); err != nil {
 		return 0, fmt.Errorf("server playtime: %w", err)

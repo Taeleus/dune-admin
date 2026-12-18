@@ -13,7 +13,7 @@ import (
 
 const (
 	sessionObservationInterval = 15 * time.Second
-	sessionMaxObservationGap  = 25 * time.Second
+	sessionMaxObservationGap   = 25 * time.Second
 )
 
 // sessionObservation is the canonical player_state row for an account. Native
@@ -205,6 +205,11 @@ func recordSessionObservations(ctx context.Context, observations []sessionObserv
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Acquire the SQLite write reservation before reading checkpoints, so a
+	// concurrent snapshot write cannot invalidate a read-to-write upgrade.
+	if _, err := tx.ExecContext(ctx, "UPDATE play_sessions SET duration_secs = duration_secs WHERE 0"); err != nil {
+		return err
+	}
 	open, err := loadOpenPlaySessions(ctx, tx, serverID)
 	if err != nil {
 		return err

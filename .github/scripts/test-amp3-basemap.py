@@ -1,0 +1,109 @@
+"""Exercise the AMP preview's patch against representative Vite chunks."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PATCH = Path(__file__).with_name("patch-amp3-basemap.py")
+HAGGA = (
+    '{key:`HaggaBasin`,label:`Hagga Basin`,image:`hagga-basin.webp`,spawnFile:`hagga`,'
+    'tileId:`survival_1-0c70ddebb3e41cf49915b22e103e94ed`,depthFile:`hagga-depth.webp`,'
+    'hasLiveData:!0,minX:-437871,maxX:350539,minY:-462011,maxY:376267,flipY:!0}'
+)
+DESERT = (
+    '{key:`DeepDesert`,image:`deepdesert.webp`,'
+    'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,'
+    'depthFile:`deepdesert-depth.webp`,flipY:!0}'
+)
+
+
+class PatchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dist = Path(self.temp.name)
+        self.assets = self.dist / "assets"
+        self.assets.mkdir()
+        self.common = self.assets / "common-abc.js"
+        self.common.write_text(f"export const maps=[{HAGGA},{DESERT}];")
+        self.index = self.assets / "index-def.js"
+        self.index.write_text(
+            'import {maps} from "./common-abc.js";'
+            'export const entry=maps;'
+            'export const load=()=>import("./LiveMapTab-ghi.js");'
+            'const deps=["assets/LiveMapTab-ghi.js","assets/common-abc.js"];'
+        )
+        self.lazy = self.assets / "LiveMapTab-ghi.js"
+        self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};')
+        self.html = self.dist / "index.html"
+        self.html.write_text(
+            '<script type="module" src="/assets/index-def.js"></script>'
+            '<link rel="modulepreload" href="/assets/common-abc.js">'
+            '<link rel="stylesheet" href="/assets/index-z.css">'
+        )
+        self.css = self.assets / "index-z.css"
+        self.css.write_text("body { color: white; }")
+
+    def run_patch(self):
+        return subprocess.run(
+            [sys.executable, str(PATCH), str(self.dist)], capture_output=True, text=True
+        )
+
+    def snapshot(self):
+        return {p.relative_to(self.dist): p.read_bytes()
+                for p in self.dist.rglob("*") if p.is_file()}
+
+    def test_prefers_detailed_hagga_only_and_busts_module_cache(self):
+        result = self.run_patch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        common = next(self.assets.glob("common-abc-amp3-map-*.js"))
+        index = next(self.assets.glob("index-def-amp3-map-*.js"))
+        lazy = next(self.assets.glob("LiveMapTab-ghi-amp3-map-*.js"))
+        expected = HAGGA.replace(
+            'tileId:`survival_1-0c70ddebb3e41cf49915b22e103e94ed`,depthFile:`hagga-depth.webp`,',
+            ''
+        )
+        self.assertEqual(common.read_text(), f"export const maps=[{expected},{DESERT}];")
+        self.assertIn(f'from "./{common.name}"', index.read_text())
+        self.assertIn(f'import("./{lazy.name}")', index.read_text())
+        self.assertIn(f'assets/{lazy.name}', index.read_text())
+        self.assertIn(f'from "./{index.name}"', lazy.read_text())
+        self.assertIn(f'/assets/{index.name}', self.html.read_text())
+        self.assertIn(f'/assets/{common.name}', self.html.read_text())
+        self.assertIn('/assets/index-z.css', self.html.read_text())
+        self.assertEqual(self.css.read_text(), "body { color: white; }")
+        for old in (self.common, self.index, self.lazy):
+            self.assertFalse(old.exists())
+
+    def test_unknown_configuration_rejected_without_mutation(self):
+        self.common.write_text(self.common.read_text().replace("hagga-basin.webp", "other.webp"))
+        before = self.snapshot()
+        result = self.run_patch()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
+    def test_duplicate_configuration_rejected_without_mutation(self):
+        self.common.write_text(self.common.read_text() + f"const duplicate={HAGGA};")
+        before = self.snapshot()
+        result = self.run_patch()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
+    def test_unexpected_reference_outside_module_graph_rejected(self):
+        self.css.write_text("/* common-abc.js */")
+        before = self.snapshot()
+        result = self.run_patch()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
+    def test_missing_entry_reference_rejected(self):
+        self.html.write_text("<html></html>")
+        before = self.snapshot()
+        result = self.run_patch()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
+
+if __name__ == "__main__":
+    unittest.main()

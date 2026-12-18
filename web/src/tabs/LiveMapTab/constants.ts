@@ -196,8 +196,8 @@ const TYPE_MERGE_KEY: Record<string, string> = {
 const MAPS: MapCfg[] = [
   {
     key: 'HaggaBasin', label: 'Hagga Basin', image: 'hagga-basin.webp', spawnFile: 'hagga',
-    tileId: 'survival_1-0c70ddebb3e41cf49915b22e103e94ed',
-    depthFile: 'hagga-depth.webp',
+    // The detailed image already includes shaded terrain. Direct TH.GL tiles
+    // are not available to this dashboard; use the image without double shading.
     hasLiveData: true,
     minX: -437871, maxX: 350539, minY: -462011, maxY: 376267, flipY: true,
   },

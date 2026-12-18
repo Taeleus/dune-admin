@@ -130,6 +130,17 @@ not yet launched, the dashboard may be unavailable. No game restart is
 performed by the timer. Validate with a planned game restart and a planned VM
 reboot; mock tests are not a substitute for a live host test.
 
+## Live Map imagery
+
+Hagga Basin uses the existing detailed 4096 × 4096 image served by the
+Dune Layout Tools asset CDN rather than the unavailable third-party tiles.
+The image already has terrain shading, so the separate depth overlay is
+not used for Hagga Basin. Existing world bounds, calibration, live markers,
+resource overlays and teleport coordinate conversion are unchanged.
+The AMP build validates and patches the matching upstream frontend and
+refreshes its JavaScript asset URLs to avoid stale browser caches. The
+image is still loaded remotely by the browser; no map artwork is bundled.
+
 ## Dashboard configuration
 
 Edit the saved server profile in the existing dashboard UI, not the old

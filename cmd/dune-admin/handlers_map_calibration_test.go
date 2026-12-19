@@ -167,3 +167,15 @@ func TestMapCalibration_ServerIsolation(t *testing.T) {
 		t.Error("server 2 should not see server 1's calibration")
 	}
 }
+
+func TestCityCalibrationKeys(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"HarkoVillage", "Arrakeen"} {
+		if validateCalibrationKey(key) != nil || validateMapKey(key) == nil {
+			t.Fatalf("%q must allow calibration only", key)
+		}
+	}
+	if validateCalibrationKey("unknown") == nil || validateCalibrationKey("PolarCap_1") != nil {
+		t.Fatal("unexpected calibration allow-list")
+	}
+}

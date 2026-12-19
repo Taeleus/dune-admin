@@ -32,7 +32,7 @@ export const LiveMapTab: React.FC = () => {
   const { t } = useTranslation()
   const { can } = usePermissions()
   const [mapKey, setMapKey] = React.useState<string>('HaggaBasin')
-  const canPlayersWrite = can('players:write') && mapKey !== 'PolarCap_1'
+  const canPlayersWrite = can('players:write') && (mapKey === 'HaggaBasin' || mapKey === 'DeepDesert')
   // #274: which dimension (world instance) of the current map to show. null =
   // "all dimensions" (pre-#274 behaviour, merges every dimension's markers).
   // Defaults to the first dimension reported for the map once loaded, so
@@ -174,12 +174,20 @@ export const LiveMapTab: React.FC = () => {
   const vehicleCount = markers.filter((m) => m.type === 'vehicle').length
   const baseCount = markers.filter((m) => m.type === 'base').length
 
-  const playerMarkers = markers.filter((m) => m.type === 'player')
+  const cityMap = mapKey === 'HarkoVillage' || mapKey === 'Arrakeen'
+  const anchors = React.useMemo(() => cityMap
+    ? spawns.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+      .map((p, id) => ({
+        id, x: p.x, y: p.y,
+        name: `${p.label || p.type} (${Math.round(p.x)}, ${Math.round(p.y)})`,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    : markers.filter((m) => m.type === 'player'), [cityMap, spawns, markers])
 
-  // The anchor is the explicitly selected player, or the only online player.
+  // Cities use a static landmark in place of the player position.
   const calibAnchor = calibPlayerId
-    ? (playerMarkers.find((m) => String(m.id) === calibPlayerId) ?? null)
-    : (playerMarkers.length === 1 ? playerMarkers[0] : null)
+    ? (anchors.find((m) => String(m.id) === calibPlayerId) ?? null)
+    : (anchors.length === 1 ? anchors[0] : null)
 
   const orderedLive = React.useMemo(
     () => [...markers]
@@ -209,25 +217,26 @@ export const LiveMapTab: React.FC = () => {
 
   const handleMapClick = (lat: number, lng: number): void => {
     if (calibrating) {
-      if (playerMarkers.length === 0) {
-        toast.danger(t('liveMap.calibNoPlayer'))
+      if (anchors.length === 0) {
+        toast.danger(cityMap ? 'Waiting for city landmarks. If none appear, check the map data connection.' : t('liveMap.calibNoPlayer'))
         return
       }
       if (!calibAnchor) {
-        toast.danger(t('liveMap.calibPickPlayer'))
+        toast.danger(cityMap ? 'Choose a landmark first.' : t('liveMap.calibPickPlayer'))
         return
       }
       // Snapshot the anchor's world coord at click time.
       const wx = calibAnchor.x
       const wy = calibAnchor.y
       const tooClose = calibPoints.some(
-        (p) => Math.hypot(p.wx - wx, p.wy - wy) < CALIB_MIN_WORLD_DIST,
+        (p) => Math.hypot(p.wx - wx, p.wy - wy) < (cityMap ? 2000 : CALIB_MIN_WORLD_DIST),
       )
       if (tooClose) {
-        toast.danger(t('liveMap.calibTooClose'))
+        toast.danger(cityMap ? 'Choose a landmark at least 20 m from each previous point.' : t('liveMap.calibTooClose'))
         return
       }
       setCalibPoints((prev) => [...prev, { wx, wy, fracX: lng / IMG_W, fracYup: lat / IMG_H }])
+      if (cityMap) setCalibPlayerId('')
       setCalibDirty(true)
       return
     }
@@ -250,6 +259,7 @@ export const LiveMapTab: React.FC = () => {
   const clearCalib = (): void => {
     setCalibPoints([])
     setCalibDirty(false)
+    if (cityMap) return
     setCalibOverride((c) => {
       const merged = { ...c }
       delete merged[mapKey]
@@ -384,6 +394,9 @@ export const LiveMapTab: React.FC = () => {
             activeMap.current = key
             setMarkers([])
             setTeleportMode(false)
+            setCalibPoints([])
+            setCalibPlayerId('')
+            setCalibDirty(false)
             setMapKey(key)
             setSpawns([])
             setTeleportDest(null)
@@ -543,17 +556,17 @@ export const LiveMapTab: React.FC = () => {
 
       {calibrating && (
         <div className="shrink-0 rounded-[var(--radius)] border border-border bg-surface px-3 py-2 text-xs flex flex-col gap-2">
-          <div className="text-accent">{t('liveMap.calibActive')}</div>
+          <div className="text-accent">{cityMap ? 'Choose a landmark and click its real location on the image. Repeat with a second landmark far away on both axes. Check the preview before saving.' : t('liveMap.calibActive')}</div>
 
-          {playerMarkers.length === 0 && (
-            <div className="text-danger">{t('liveMap.calibNoPlayer')}</div>
+          {anchors.length === 0 && (
+            <div className="text-danger">{cityMap ? 'Waiting for city landmarks. If none appear, check the map data connection.' : t('liveMap.calibNoPlayer')}</div>
           )}
 
-          {playerMarkers.length > 1 && (
+          {anchors.length > 1 && (
             <div className="flex items-center gap-2">
-              <span className="text-muted shrink-0">{t('liveMap.calibAnchorLabel')}</span>
+              <span className="text-muted shrink-0">{cityMap ? 'Landmark' : t('liveMap.calibAnchorLabel')}</span>
               <Select
-                aria-label={t('liveMap.calibAnchorLabel')}
+                aria-label={cityMap ? 'Landmark' : t('liveMap.calibAnchorLabel')}
                 selectedKey={calibPlayerId}
                 onSelectionChange={(k) => setCalibPlayerId(String(k))}
                 className="w-56"
@@ -564,7 +577,7 @@ export const LiveMapTab: React.FC = () => {
                 </Select.Trigger>
                 <Select.Popover>
                   <ListBox>
-                    {playerMarkers.map((p) => (
+                    {anchors.map((p) => (
                       <ListBox.Item key={p.id} id={String(p.id)} textValue={p.name}>
                         {p.name}
                         <ListBox.ItemIndicator />
@@ -576,9 +589,9 @@ export const LiveMapTab: React.FC = () => {
             </div>
           )}
 
-          {playerMarkers.length === 1 && (
+          {anchors.length === 1 && (
             <div className="text-muted">
-              {t('liveMap.calibAnchorSingle', { name: playerMarkers[0].name })}
+              {cityMap ? 'Landmark' + ' ' + anchors[0].name : t('liveMap.calibAnchorSingle', { name: anchors[0].name })}
             </div>
           )}
 

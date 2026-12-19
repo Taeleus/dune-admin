@@ -115,9 +115,17 @@ func handleGetMapDimensions(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, dims)
 }
 
+// Static city landmarks can be calibrated without enabling live actor queries.
+func validateCalibrationKey(key string) error {
+	if key == "Arrakeen" || key == "HarkoVillage" {
+		return nil
+	}
+	return validateMapKey(key)
+}
+
 func handleGetMapCalibration(w http.ResponseWriter, r *http.Request) {
 	mapKey := r.URL.Query().Get("map")
-	if err := validateMapKey(mapKey); err != nil {
+	if err := validateCalibrationKey(mapKey); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
@@ -141,7 +149,7 @@ func handleGetMapCalibration(w http.ResponseWriter, r *http.Request) {
 
 func handlePutMapCalibration(w http.ResponseWriter, r *http.Request) {
 	mapKey := r.URL.Query().Get("map")
-	if err := validateMapKey(mapKey); err != nil {
+	if err := validateCalibrationKey(mapKey); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
@@ -169,7 +177,7 @@ func handlePutMapCalibration(w http.ResponseWriter, r *http.Request) {
 // no-op and still returns 200.
 func handleDeleteMapCalibration(w http.ResponseWriter, r *http.Request) {
 	mapKey := r.URL.Query().Get("map")
-	if err := validateMapKey(mapKey); err != nil {
+	if err := validateCalibrationKey(mapKey); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}

@@ -35,7 +35,10 @@ class PatchTests(unittest.TestCase):
             'const deps=["assets/LiveMapTab-ghi.js","assets/common-abc.js"];'
         )
         self.lazy = self.assets / "LiveMapTab-ghi.js"
-        self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};function render(){let n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`),we=K.useRef(``),Y=K.useRef(!1);we.current=``,o(t),Se([]);let Ge=(t,n)=>W.map.markers(t,n).then(e=>{Y.current||(D(e),L(new Date().toLocaleTimeString()))}).catch(t=>{Y.current||(t instanceof ee&&t.status===404?N(!0):D([]))});Promise.resolve().then(e=>{d(e),v(e.length>0?e[0]:null)}).catch(()=>{d([]),v(null)});e?.spawnFile&&we.current!==r&&(we.current=r,fetch(url).then(e=>e.json()).then(e=>Se(e.spawns)).catch(()=>Se([])));return {url:ce(`map-data/${Q.image}`)}}')
+        self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};function render(){let n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`),we=K.useRef(``),Y=K.useRef(!1);we.current=``,o(t),Se([]);let Ge=(t,n)=>W.map.markers(t,n).then(e=>{Y.current||(D(e),L(new Date().toLocaleTimeString()))}).catch(t=>{Y.current||(t instanceof ee&&t.status===404?N(!0):D([]))});Promise.resolve().then(e=>{d(e),v(e.length>0?e[0]:null)}).catch(()=>{d([]),v(null)});e?.spawnFile&&we.current!==r&&(we.current=r,fetch(url).then(e=>e.json()).then(e=>Se(e.spawns)).catch(()=>Se([])));return {url:ce(`map-data/${Q.image}`)}}' + """
+function calibrate(r,xe,b,K){let $=b.filter(e=>e.type===`player`);return $}
+function pick(){if(Math.hypot(e.wx-r,e.wy-i)<5e4)return;re(e=>[...e,{fracYup:t/M}]),J(!0);let rt=()=>{re([]),J(!1),oe(e=>e)};return [e(`liveMap.calibActive`),e(`liveMap.calibNoPlayer`),e(`liveMap.calibNoPlayer`),e(`liveMap.calibPickPlayer`),e(`liveMap.calibTooClose`),e(`liveMap.calibAnchorLabel`),e(`liveMap.calibAnchorLabel`),e(`liveMap.calibAnchorSingle`,{name:$[0].name})]}
+""")
         self.html = self.dist / "index.html"
         self.html.write_text(
             '<script type="module" src="/assets/index-def.js"></script>'
@@ -73,6 +76,22 @@ class PatchTests(unittest.TestCase):
         self.assertIn('r===`PolarCap_1`?Q.image:', lazy.read_text())
         self.assertIn('&&r!==`PolarCap_1`', lazy.read_text())
         self.assertIn('we.current===r&&Se(e.spawns)', lazy.read_text())
+        self.assertIn('cityMap?2000:5e4', lazy.read_text())
+        self.assertIn('re([]),le(``),J(!1),o(t)', lazy.read_text())
+        script = lazy.read_text().split("function calibrate")[1].split("function pick")[0]
+        subprocess.run(["node", "-e", "function calibrate" + script + """
+const assert = require("assert");
+const hooks = {useMemo: f => f()};
+const points = [{x:4,y:5,type:"Guard"}, {x:3,y:1,label:"Bank"}, {x:null,y:1}];
+const actors = [{type:"player", id:9}, {type:"base"}];
+for (const key of ["HarkoVillage","Arrakeen"]) {
+  const list = calibrate(key,points,actors,hooks);
+  assert.deepStrictEqual(list.map(x=>x.name),["Bank (3, 1)","Guard (4, 5)"]);
+  assert.strictEqual(list[0].id,1);
+}
+for (const key of ["HaggaBasin","DeepDesert","PolarCap_1"])
+  assert.deepStrictEqual(calibrate(key,points,actors,hooks),[actors[0]]);
+"""], check=True)
         self.assertIn(f'from "./{common.name}"', index.read_text())
         self.assertIn(f'import("./{lazy.name}")', index.read_text())
         self.assertIn(f'assets/{lazy.name}', index.read_text())

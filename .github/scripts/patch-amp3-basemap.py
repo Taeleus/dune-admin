@@ -30,11 +30,11 @@ POLAR_CONFIG = b'{key:`PolarCap_1`,label:`Polar Sink`,image:`https://raw.githubu
 # Keep both teleport controls disabled on the new map pending live checks.
 MAP_EDITS = (
     (b'n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`)',
-     b'[r,o]=K.useState(`HaggaBasin`),n=t(`players:write`)&&r!==`PolarCap_1`'),
+     b'[r,o]=K.useState(`HaggaBasin`),n=t(`players:write`)&&r!==`PolarCap_1`&&r!==`HarkoVillage`&&r!==`Arrakeen`'),
     (b'we=K.useRef(``),Y=K.useRef(!1)',
      b'we=K.useRef(r),Y=K.useRef(!1)'),
     (b'we.current=``,o(t),Se([])',
-     b'we.current=t,D([]),Ie(!1),o(t),Se([])'),
+     b'we.current=t,D([]),Ie(!1),re([]),le(``),J(!1),o(t),Se([])'),
     (b'Y.current||(D(e),L(new Date',
      b'Y.current||we.current!==t||(D(e),L(new Date'),
     (b'.catch(t=>{Y.current||(t instanceof ee&&t.status===404?',
@@ -47,6 +47,31 @@ MAP_EDITS = (
      b'.then(e=>we.current===r&&Se(e.spawns)).catch(()=>we.current===r&&Se([]))'),
     (b'url:ce(`map-data/${Q.image}`)',
      b'url:r===`PolarCap_1`?Q.image:ce(`map-data/${Q.image}`)'),
+)
+
+
+# The same picker drives player and landmark calibration.
+CITY_EDITS = (
+    (b'$=b.filter(e=>e.type===`player`)',
+     b'cityMap=r===`Arrakeen`||r===`HarkoVillage`,$=K.useMemo(()=>cityMap?xe.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)).map((p,id)=>({id,x:p.x,y:p.y,name:`${p.label||p.type} (${Math.round(p.x)}, ${Math.round(p.y)})`})).sort((a,b)=>a.name.localeCompare(b.name)):b.filter(e=>e.type===`player`),[cityMap,xe,b])', 1),
+    (b'Math.hypot(e.wx-r,e.wy-i)<5e4',
+     b'Math.hypot(e.wx-r,e.wy-i)<(cityMap?2000:5e4)', 1),
+    (b'fracYup:t/M}]),J(!0)',
+     b'fracYup:t/M}]),cityMap&&le(``),J(!0)', 1),
+    (b'rt=()=>{re([]),J(!1),oe(',
+     b'rt=()=>{re([]),J(!1),cityMap||oe(', 1),
+    (b'e(`liveMap.calibActive`)',
+     b'(cityMap?`Choose a landmark and click its real location on the image. Repeat with a second landmark far away on both axes. Check the preview before saving.`:e(`liveMap.calibActive`))', 1),
+    (b'e(`liveMap.calibNoPlayer`)',
+     b'(cityMap?`Waiting for city landmarks. If none appear, check the map data connection.`:e(`liveMap.calibNoPlayer`))', 2),
+    (b'e(`liveMap.calibPickPlayer`)',
+     b'(cityMap?`Choose a landmark first.`:e(`liveMap.calibPickPlayer`))', 1),
+    (b'e(`liveMap.calibTooClose`)',
+     b'(cityMap?`Choose a landmark at least 20 m from each previous point.`:e(`liveMap.calibTooClose`))', 1),
+    (b'e(`liveMap.calibAnchorLabel`)',
+     b'(cityMap?`Landmark`:e(`liveMap.calibAnchorLabel`))', 2),
+    (b'e(`liveMap.calibAnchorSingle`,{name:$[0].name})',
+     b'(cityMap?`Landmark`+` `+$[0].name:e(`liveMap.calibAnchorSingle`,{name:$[0].name}))', 1),
 )
 
 
@@ -63,12 +88,12 @@ def patch(dist: Path) -> None:
             detailed += b"," + POLAR_CONFIG
         modules[target] = modules[target].replace(config, detailed, 1)
 
-    for before, after in MAP_EDITS:
+    for before, after, expected in (*((x, y, 1) for x, y in MAP_EDITS), *CITY_EDITS):
         matches = sum(data.count(before) for data in modules.values())
-        if matches != 1:
-            raise ValueError(f"expected one Live Map fragment {before!r}, found {matches}")
+        if matches != expected:
+            raise ValueError(f"expected {expected} Live Map fragment {before!r}, found {matches}")
         target = next(p for p, data in modules.items() if before in data)
-        modules[target] = modules[target].replace(before, after, 1)
+        modules[target] = modules[target].replace(before, after, expected)
 
     # The Go server serves /assets/ with immutable cache headers. Vite's
     # lazy chunks can import the entry module and each other, so namespace

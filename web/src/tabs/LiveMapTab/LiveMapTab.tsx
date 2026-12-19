@@ -31,8 +31,8 @@ import type { SpawnEntry, SpawnFile, CalibPoint, MapCfg, Bounds } from './types'
 export const LiveMapTab: React.FC = () => {
   const { t } = useTranslation()
   const { can } = usePermissions()
-  const canPlayersWrite = can('players:write')
   const [mapKey, setMapKey] = React.useState<string>('HaggaBasin')
+  const canPlayersWrite = can('players:write') && mapKey !== 'PolarCap_1'
   // #274: which dimension (world instance) of the current map to show. null =
   // "all dimensions" (pre-#274 behaviour, merges every dimension's markers).
   // Defaults to the first dimension reported for the map once loaded, so
@@ -52,7 +52,7 @@ export const LiveMapTab: React.FC = () => {
   const [calibDirty, setCalibDirty] = React.useState(false)
 
   const [spawns, setSpawns] = React.useState<SpawnEntry[]>([])
-  const loadedSpawnKey = React.useRef<string>('')
+  const activeMap = React.useRef(mapKey)
   const isDragging = React.useRef(false)
 
   const [filter, setFilter] = useAtom(liveFilterAtom)
@@ -103,12 +103,12 @@ export const LiveMapTab: React.FC = () => {
       })
       .then(() => api.map.markers(key, dim))
       .then((rows) => {
-        if (isDragging.current) return
+        if (isDragging.current || activeMap.current !== key) return
         setMarkers(rows)
         setUpdatedLabel(new Date().toLocaleTimeString())
       })
       .catch((e: unknown) => {
-        if (isDragging.current) return
+        if (isDragging.current || activeMap.current !== key) return
         if (e instanceof ApiError && e.status === 404) setUnsupported(true)
         else toast.danger(t('liveMap.failedToLoad', { message: e instanceof Error ? e.message : String(e) }))
         setMarkers([])
@@ -132,10 +132,12 @@ export const LiveMapTab: React.FC = () => {
     Promise.resolve()
       .then(() => dimsPromise)
       .then((dims) => {
+        if (activeMap.current !== mapKey) return
         setDimensions(dims)
         setDimension(dims.length > 0 ? dims[0]! : null)
       })
       .catch(() => {
+        if (activeMap.current !== mapKey) return
         setDimensions([])
         setDimension(null)
       })
@@ -143,12 +145,11 @@ export const LiveMapTab: React.FC = () => {
 
   React.useEffect(() => {
     const cfg = MAPS.find((m) => m.key === mapKey)
-    if (!cfg?.spawnFile || loadedSpawnKey.current === mapKey) return
-    loadedSpawnKey.current = mapKey
+    if (!cfg?.spawnFile) return
     fetch(mapUrl(`map-data/${cfg.spawnFile}-spawns.json`))
       .then((r) => r.json() as Promise<SpawnFile>)
-      .then((d) => setSpawns(d.spawns))
-      .catch(() => setSpawns([]))
+      .then((d) => { if (activeMap.current === mapKey) setSpawns(d.spawns) })
+      .catch(() => { if (activeMap.current === mapKey) setSpawns([]) })
   }, [mapKey])
 
   React.useEffect(() => {
@@ -380,7 +381,9 @@ export const LiveMapTab: React.FC = () => {
           selectedKey={mapKey}
           onSelectionChange={(k) => {
             const key = String(k)
-            loadedSpawnKey.current = ''
+            activeMap.current = key
+            setMarkers([])
+            setTeleportMode(false)
             setMapKey(key)
             setSpawns([])
             setTeleportDest(null)
@@ -675,7 +678,7 @@ export const LiveMapTab: React.FC = () => {
                     : effCfg.image && (
                       <ImageOverlay
                         key={mapKey}
-                        url={mapUrl(`map-data/${effCfg.image}`)}
+                        url={mapKey === 'PolarCap_1' ? effCfg.image : mapUrl(`map-data/${effCfg.image}`)}
                         bounds={IMAGE_BOUNDS}
                       />
                     )}

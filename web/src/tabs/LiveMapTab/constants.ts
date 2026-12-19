@@ -215,6 +215,13 @@ const MAPS: MapCfg[] = [
     minX: -1300000, maxX: 1200000, minY: -1300000, maxY: 1200000, flipY: true,
   },
   {
+    // Dune Docker, docs/console/live-map.md. World Y increases down the image.
+    key: 'PolarCap_1', label: 'Polar Sink',
+    image: 'https://raw.githubusercontent.com/Red-Blink/dune-awakening-selfhost-docker/f97bf3dd3fc023a7250dc18ca6faac2e8d2dc9a5/console/web/public/images/maps/polar-sink.webp',
+    hasLiveData: true,
+    minX: -203200, maxX: 203200, minY: -203200, maxY: 203200, flipY: true,
+  },
+  {
     key: 'Arrakeen', label: 'Arrakeen', image: 'arrakeen.webp', spawnFile: 'arrakeen',
     hasLiveData: false,
     minX: -32000, maxX: 17000, minY: -10000, maxY: 9500, flipY: true,

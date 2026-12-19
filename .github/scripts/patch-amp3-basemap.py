@@ -1,4 +1,4 @@
-"""Apply the Hagga Basin and Deep Desert image configurations to the matching upstream Vite dist.
+"""Apply the detailed map configurations to the matching upstream Vite dist.
 
 AMP 3 embeds upstream's prebuilt frontend (HeroUI Pro is not available in
 this build). Keep the exact v0.50.0 map config in sync with constants.ts.
@@ -22,6 +22,34 @@ DESERT_CONFIG = (
 )
 
 
+# Pinned Dune Docker render. See docs/console/live-map.md in that revision.
+POLAR_CONFIG = b'{key:`PolarCap_1`,label:`Polar Sink`,image:`https://raw.githubusercontent.com/Red-Blink/dune-awakening-selfhost-docker/f97bf3dd3fc023a7250dc18ca6faac2e8d2dc9a5/console/web/public/images/maps/polar-sink.webp`,hasLiveData:!0,minX:-203200,maxX:203200,minY:-203200,maxY:203200,flipY:!0}'
+
+# The upstream bundle reuses this component across map changes. Use its
+# spawn ref as the selected key so late responses cannot paint another map.
+# Keep both teleport controls disabled on the new map pending live checks.
+MAP_EDITS = (
+    (b'n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`)',
+     b'[r,o]=K.useState(`HaggaBasin`),n=t(`players:write`)&&r!==`PolarCap_1`'),
+    (b'we=K.useRef(``),Y=K.useRef(!1)',
+     b'we=K.useRef(r),Y=K.useRef(!1)'),
+    (b'we.current=``,o(t),Se([])',
+     b'we.current=t,D([]),Ie(!1),o(t),Se([])'),
+    (b'Y.current||(D(e),L(new Date',
+     b'Y.current||we.current!==t||(D(e),L(new Date'),
+    (b'.catch(t=>{Y.current||(t instanceof ee&&t.status===404?',
+     b'.catch(t=>{we.current!==r||Y.current||(t instanceof ee&&t.status===404?'),
+    (b'd(e),v(e.length>0?e[0]:null)}).catch(()=>{d([]),v(null)',
+     b'we.current===r&&(d(e),v(e.length>0?e[0]:null))}).catch(()=>{we.current===r&&(d([]),v(null))'),
+    (b'e?.spawnFile&&we.current!==r&&(we.current=r,fetch',
+     b'e?.spawnFile&&(fetch'),
+    (b'.then(e=>Se(e.spawns)).catch(()=>Se([]))',
+     b'.then(e=>we.current===r&&Se(e.spawns)).catch(()=>we.current===r&&Se([]))'),
+    (b'url:ce(`map-data/${Q.image}`)',
+     b'url:r===`PolarCap_1`?Q.image:ce(`map-data/${Q.image}`)'),
+)
+
+
 def patch(dist: Path) -> None:
     assets = dist / "assets"
     modules = {p: p.read_bytes() for p in sorted(assets.glob("*.js"))}
@@ -31,7 +59,16 @@ def patch(dist: Path) -> None:
             raise ValueError(f"expected one upstream {name} configuration, found {matches}")
         target = next(p for p, data in modules.items() if config in data)
         detailed = config[:config.index(b"tileId:")] + config[config.index(b"hasLiveData:"):]
+        if config == DESERT_CONFIG:
+            detailed += b"," + POLAR_CONFIG
         modules[target] = modules[target].replace(config, detailed, 1)
+
+    for before, after in MAP_EDITS:
+        matches = sum(data.count(before) for data in modules.values())
+        if matches != 1:
+            raise ValueError(f"expected one Live Map fragment {before!r}, found {matches}")
+        target = next(p for p, data in modules.items() if before in data)
+        modules[target] = modules[target].replace(before, after, 1)
 
     # The Go server serves /assets/ with immutable cache headers. Vite's
     # lazy chunks can import the entry module and each other, so namespace
@@ -71,7 +108,7 @@ def patch(dist: Path) -> None:
     index.write_bytes(rewrite(html))
     for path in modules:
         path.unlink()
-    print(f"Enabled detailed Hagga Basin and Deep Desert images, refreshed {len(outputs)} JS chunk URLs.")
+    print(f"Enabled detailed Hagga Basin, Deep Desert and Polar Sink images, refreshed {len(outputs)} JS chunk URLs.")
 
 
 if __name__ == "__main__":

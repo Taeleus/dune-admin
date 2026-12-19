@@ -6580,6 +6580,7 @@ func cmdTeleportPlayerToCoords(pool *pgxpool.Pool, flsID string, partitionID int
 var liveMapKeys = map[string]int64{
 	"HaggaBasin": 1,
 	"DeepDesert": 8,
+	"PolarCap_1": 38,
 }
 
 // cmdFetchDistinctMaps returns all distinct non-empty map names from dune.actors,

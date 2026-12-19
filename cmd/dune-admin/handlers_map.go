@@ -51,7 +51,7 @@ func parseDimensionParam(r *http.Request) (*int, error) {
 // @Summary Live Map markers for a map
 // @Tags map
 // @Produce json
-// @Param map query string true "Map key (HaggaBasin | DeepDesert)"
+// @Param map query string true "Map key (HaggaBasin | DeepDesert | PolarCap_1)"
 // @Param dimension query int false "Dimension index to filter to (omit for all dimensions)"
 // @Success 200 {array} mapMarker
 // @Failure 400 {object} map[string]string
@@ -89,7 +89,7 @@ func handleGetMapMarkers(w http.ResponseWriter, r *http.Request) {
 // @Summary Live Map available dimensions for a map
 // @Tags map
 // @Produce json
-// @Param map query string true "Map key (HaggaBasin | DeepDesert)"
+// @Param map query string true "Map key (HaggaBasin | DeepDesert | PolarCap_1)"
 // @Success 200 {array} int
 // @Failure 400 {object} map[string]string
 // @Failure 500 {object} map[string]string

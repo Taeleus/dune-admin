@@ -3,7 +3,7 @@ package main
 import "testing"
 
 // Phase 1 (Live Map): the map-key allow-list is the pure, testable unit of the
-// markers query. v1 scope is open-world only (Hagga Basin + Deep Desert); the
+// markers query. v1 scope is open-world only (including Polar Sink); the
 // city instances (Arrakeen/HarkoVillage) are deliberately out of scope. The key
 // is also the one piece of caller-supplied input that reaches the query, so the
 // allow-list doubles as an injection guard even though the query parameterises it.
@@ -17,6 +17,8 @@ func TestValidateMapKey(t *testing.T) {
 	}{
 		{name: "hagga basin", key: "HaggaBasin", wantErr: false},
 		{name: "deep desert", key: "DeepDesert", wantErr: false},
+		{name: "polar sink", key: "PolarCap_1", wantErr: false},
+		{name: "polar display label", key: "Polar Sink", wantErr: true},
 		{name: "city out of v1 scope", key: "Arrakeen", wantErr: true},
 		{name: "unknown map", key: "Atlantis", wantErr: true},
 		{name: "empty", key: "", wantErr: true},

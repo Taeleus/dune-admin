@@ -35,7 +35,7 @@ class PatchTests(unittest.TestCase):
             'const deps=["assets/LiveMapTab-ghi.js","assets/common-abc.js"];'
         )
         self.lazy = self.assets / "LiveMapTab-ghi.js"
-        self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};')
+        self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};function render(){let n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`),we=K.useRef(``),Y=K.useRef(!1);we.current=``,o(t),Se([]);let Ge=(t,n)=>W.map.markers(t,n).then(e=>{Y.current||(D(e),L(new Date().toLocaleTimeString()))}).catch(t=>{Y.current||(t instanceof ee&&t.status===404?N(!0):D([]))});Promise.resolve().then(e=>{d(e),v(e.length>0?e[0]:null)}).catch(()=>{d([]),v(null)});e?.spawnFile&&we.current!==r&&(we.current=r,fetch(url).then(e=>e.json()).then(e=>Se(e.spawns)).catch(()=>Se([])));return {url:ce(`map-data/${Q.image}`)}}')
         self.html = self.dist / "index.html"
         self.html.write_text(
             '<script type="module" src="/assets/index-def.js"></script>'
@@ -68,7 +68,11 @@ class PatchTests(unittest.TestCase):
             'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,depthFile:`deepdesert-depth.webp`,',
             ''
         )
-        self.assertEqual(common.read_text(), f"export const maps=[{expected},{desert}];")
+        polar = '{key:`PolarCap_1`,label:`Polar Sink`,image:`https://raw.githubusercontent.com/Red-Blink/dune-awakening-selfhost-docker/f97bf3dd3fc023a7250dc18ca6faac2e8d2dc9a5/console/web/public/images/maps/polar-sink.webp`,hasLiveData:!0,minX:-203200,maxX:203200,minY:-203200,maxY:203200,flipY:!0}'
+        self.assertEqual(common.read_text(), f"export const maps=[{expected},{desert},{polar}];")
+        self.assertIn('r===`PolarCap_1`?Q.image:', lazy.read_text())
+        self.assertIn('&&r!==`PolarCap_1`', lazy.read_text())
+        self.assertIn('we.current===r&&Se(e.spawns)', lazy.read_text())
         self.assertIn(f'from "./{common.name}"', index.read_text())
         self.assertIn(f'import("./{lazy.name}")', index.read_text())
         self.assertIn(f'assets/{lazy.name}', index.read_text())
@@ -79,6 +83,12 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(self.css.read_text(), "body { color: white; }")
         for old in (self.common, self.index, self.lazy):
             self.assertFalse(old.exists())
+
+    def test_polar_render_drift_rejected_without_mutation(self):
+        self.lazy.write_text(self.lazy.read_text().replace("Q.image", "Q.file"))
+        before = self.snapshot()
+        self.assertNotEqual(self.run_patch().returncode, 0)
+        self.assertEqual(before, self.snapshot())
 
     def test_desert_drift_or_duplicate_rejected_without_mutation(self):
         original = self.common.read_text()

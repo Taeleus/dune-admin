@@ -12,9 +12,9 @@ HAGGA = (
     'hasLiveData:!0,minX:-437871,maxX:350539,minY:-462011,maxY:376267,flipY:!0}'
 )
 DESERT = (
-    '{key:`DeepDesert`,image:`deepdesert.webp`,'
-    'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,'
-    'depthFile:`deepdesert-depth.webp`,flipY:!0}'
+    '{key:`DeepDesert`,label:`Deep Desert`,image:`deepdesert.webp`,spawnFile:`deepdesert`,'
+    'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,depthFile:`deepdesert-depth.webp`,'
+    'hasLiveData:!0,minX:-13e5,maxX:12e5,minY:-13e5,maxY:12e5,flipY:!0}'
 )
 
 
@@ -54,7 +54,7 @@ class PatchTests(unittest.TestCase):
         return {p.relative_to(self.dist): p.read_bytes()
                 for p in self.dist.rglob("*") if p.is_file()}
 
-    def test_prefers_detailed_hagga_only_and_busts_module_cache(self):
+    def test_prefers_both_detailed_images_and_busts_module_cache(self):
         result = self.run_patch()
         self.assertEqual(result.returncode, 0, result.stderr)
         common = next(self.assets.glob("common-abc-amp3-map-*.js"))
@@ -64,7 +64,11 @@ class PatchTests(unittest.TestCase):
             'tileId:`survival_1-0c70ddebb3e41cf49915b22e103e94ed`,depthFile:`hagga-depth.webp`,',
             ''
         )
-        self.assertEqual(common.read_text(), f"export const maps=[{expected},{DESERT}];")
+        desert = DESERT.replace(
+            'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,depthFile:`deepdesert-depth.webp`,',
+            ''
+        )
+        self.assertEqual(common.read_text(), f"export const maps=[{expected},{desert}];")
         self.assertIn(f'from "./{common.name}"', index.read_text())
         self.assertIn(f'import("./{lazy.name}")', index.read_text())
         self.assertIn(f'assets/{lazy.name}', index.read_text())
@@ -75,6 +79,15 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(self.css.read_text(), "body { color: white; }")
         for old in (self.common, self.index, self.lazy):
             self.assertFalse(old.exists())
+
+    def test_desert_drift_or_duplicate_rejected_without_mutation(self):
+        original = self.common.read_text()
+        for changed in (original.replace("deepdesert.webp", "other.webp"),
+                        original + f"const duplicate={DESERT};"):
+            self.common.write_text(changed)
+            before = self.snapshot()
+            self.assertNotEqual(self.run_patch().returncode, 0)
+            self.assertEqual(before, self.snapshot())
 
     def test_unknown_configuration_rejected_without_mutation(self):
         self.common.write_text(self.common.read_text().replace("hagga-basin.webp", "other.webp"))

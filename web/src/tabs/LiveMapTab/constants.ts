@@ -203,8 +203,7 @@ const MAPS: MapCfg[] = [
   },
   {
     key: 'DeepDesert', label: 'Deep Desert', image: 'deepdesert.webp', spawnFile: 'deepdesert',
-    tileId: 'deepdesert_1-40f176fc4cce018dff08f3cd66b52f08',
-    depthFile: 'deepdesert-depth.webp',
+    // Use the detailed image alone, as for Hagga Basin.
     hasLiveData: true,
     // flipY matches HaggaBasin and Arrakeen: the game's +Y runs north, and the
     // map image has north at the top, so world Y has to be inverted to place a

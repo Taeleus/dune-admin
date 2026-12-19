@@ -1,4 +1,4 @@
-"""Apply the Hagga Basin image configuration to the matching upstream Vite dist.
+"""Apply the Hagga Basin and Deep Desert image configurations to the matching upstream Vite dist.
 
 AMP 3 embeds upstream's prebuilt frontend (HeroUI Pro is not available in
 this build). Keep the exact v0.50.0 map config in sync with constants.ts.
@@ -15,22 +15,23 @@ HAGGA_CONFIG = (
     b'tileId:`survival_1-0c70ddebb3e41cf49915b22e103e94ed`,depthFile:`hagga-depth.webp`,'
     b'hasLiveData:!0,minX:-437871,maxX:350539,minY:-462011,maxY:376267,flipY:!0}'
 )
-UNAVAILABLE_LAYERS = (
-    b'tileId:`survival_1-0c70ddebb3e41cf49915b22e103e94ed`,depthFile:`hagga-depth.webp`,'
+DESERT_CONFIG = (
+    b'{key:`DeepDesert`,label:`Deep Desert`,image:`deepdesert.webp`,spawnFile:`deepdesert`,'
+    b'tileId:`deepdesert_1-40f176fc4cce018dff08f3cd66b52f08`,depthFile:`deepdesert-depth.webp`,'
+    b'hasLiveData:!0,minX:-13e5,maxX:12e5,minY:-13e5,maxY:12e5,flipY:!0}'
 )
 
 
 def patch(dist: Path) -> None:
     assets = dist / "assets"
     modules = {p: p.read_bytes() for p in sorted(assets.glob("*.js"))}
-    matches = sum(data.count(HAGGA_CONFIG) for data in modules.values())
-    if matches != 1:
-        raise ValueError(f"expected one upstream Hagga Basin configuration, found {matches}")
-
-    target = next(p for p, data in modules.items() if HAGGA_CONFIG in data)
-    modules[target] = modules[target].replace(
-        HAGGA_CONFIG, HAGGA_CONFIG.replace(UNAVAILABLE_LAYERS, b""), 1
-    )
+    for name, config in (("Hagga Basin", HAGGA_CONFIG), ("Deep Desert", DESERT_CONFIG)):
+        matches = sum(data.count(config) for data in modules.values())
+        if matches != 1:
+            raise ValueError(f"expected one upstream {name} configuration, found {matches}")
+        target = next(p for p, data in modules.items() if config in data)
+        detailed = config[:config.index(b"tileId:")] + config[config.index(b"hasLiveData:"):]
+        modules[target] = modules[target].replace(config, detailed, 1)
 
     # The Go server serves /assets/ with immutable cache headers. Vite's
     # lazy chunks can import the entry module and each other, so namespace
@@ -70,7 +71,7 @@ def patch(dist: Path) -> None:
     index.write_bytes(rewrite(html))
     for path in modules:
         path.unlink()
-    print(f"Enabled detailed Hagga Basin image; refreshed {len(outputs)} JS chunk URLs.")
+    print(f"Enabled detailed Hagga Basin and Deep Desert images, refreshed {len(outputs)} JS chunk URLs.")
 
 
 if __name__ == "__main__":

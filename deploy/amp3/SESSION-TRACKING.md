@@ -80,8 +80,12 @@ lists all batches, including undone ones. Undo batch removes that batch
 from totals across all dates without erasing its audit trail. After source
 snapshots expire a new preview may no longer reproduce an undone batch.
 
-Player and server lifetime totals include applied estimates. Session counts
-and averages use only measured spans. The history API marks estimates with
+Player and server lifetime totals include applied estimates. The player card
+counts each continuous stretch of recorded and applied time as one session.
+Touching or overlapping intervals merge. Any uncovered gap starts a new
+session. Avg divides covered seconds (counted once) by that count.
+These boundaries are estimates when snapshots bridge a disconnect.
+Undo recalculates both figures on the next read. The history API marks estimates with
 recovered=true. The AMP chart splits time at UTC midnight and rounds once
 per day. Neither action rewrites play_sessions or changes AMP statistics.
 Older builds may be ineligible for downgrade under the existing updater

@@ -111,28 +111,41 @@ func recordSessions(ctx context.Context, onlineIDs []int64, db *sql.DB, serverID
 	return recordSessionObservations(ctx, observations, db, serverID, time.Now())
 }
 
-// Stats include checkpointed active spans; zero-duration legacy rows remain in
-// history but cannot usefully contribute to the measured session average.
+// Count continuous runs across checkpoints and applied recovery credits.
+// Compare with the furthest prior end, since a nested span can end earlier.
+// Keep lifetime accounting unchanged, but count overlapping seconds only
+// once in the average. An unparseable legacy start stays a separate row.
 func getSessionStats(ctx context.Context, db *sql.DB, serverID int, accountID int64) (sessionStats, error) {
 	row := db.QueryRowContext(ctx, `
-		SELECT
-			COALESCE(SUM(duration_secs), 0),
-			COUNT(*),
-			COALESCE(AVG(duration_secs), 0.0),
-			(SELECT coalesce(sum(p.hi-p.lo),0) FROM playtime_credits p
-			 JOIN playtime_recoveries b ON b.id=p.batch_id
-			 WHERE b.server_id=?1 AND p.account_id=?2 AND b.undone_at IS NULL)
-		FROM play_sessions
-		WHERE server_id = ?1 AND account_id = ?2 AND duration_secs > 0
+		WITH spans(lo, dur, credit) AS (
+			SELECT unixepoch(started_at), duration_secs, 0
+			FROM play_sessions
+			WHERE server_id=?1 AND account_id=?2 AND duration_secs>0
+			UNION ALL
+			SELECT p.lo, p.hi-p.lo, p.hi-p.lo
+			FROM playtime_credits p JOIN playtime_recoveries b ON b.id=p.batch_id
+			WHERE b.server_id=?1 AND p.account_id=?2 AND b.undone_at IS NULL
+		), ordered AS (
+			SELECT *, max(lo+dur) OVER (
+				ORDER BY lo, dur DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+			) AS prior_end
+			FROM spans
+		)
+		SELECT coalesce(sum(dur),0), coalesce(sum(credit),0),
+			count(CASE WHEN prior_end IS NULL OR lo>prior_end THEN 1 END),
+			coalesce(sum(CASE WHEN prior_end IS NULL OR lo>=prior_end THEN dur
+				ELSE max(0,lo+dur-prior_end) END),0)
+		FROM ordered
 	`, serverID, accountID)
 
 	var stats sessionStats
-	var avg float64
-	if err := row.Scan(&stats.TotalPlaytimeSecs, &stats.SessionCount, &avg, &stats.RecoveredSecs); err != nil {
-		return sessionStats{}, fmt.Errorf("get session stats for account %d: %w", accountID, err)
+	var covered int64
+	if err := row.Scan(&stats.TotalPlaytimeSecs, &stats.RecoveredSecs, &stats.SessionCount, &covered); err != nil {
+		return sessionStats{}, fmt.Errorf("get session stats: %w", err)
 	}
-	stats.TotalPlaytimeSecs += stats.RecoveredSecs
-	stats.AvgSessionSecs = int64(avg)
+	if stats.SessionCount > 0 {
+		stats.AvgSessionSecs = covered / stats.SessionCount
+	}
 	return stats, nil
 }
 

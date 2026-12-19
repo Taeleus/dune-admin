@@ -23,6 +23,8 @@ def patch(dist):
             or any(ui.count(token) != 1 for token in (CHART, MINUTES, "onRefresh:d,loading:i"))
             or "playtimeReport:" in api or "AmpPlaytimeReport" in ui):
         sys.exit("Unexpected upstream Players dashboard or API client")
+    ui = ui.replace("r(`players.detail.sessionCount`)", "r(`players.detail.sessionCount`)+\" (observed)\"")
+    ui = ui.replace("r(`players.detail.avgSession`)", "r(`players.detail.avgSession`)+\" (observed)\"")
     ui = ui.replace(CHART, "ampCreditDays(t,n)").replace(MINUTES, "minutes:Math.round((t.get(a)??0)/60)")
     common.write_text(api.replace(API, API + "," + REPORT))
     players.write_text(ui.replace(TREND, PANEL + TREND) + "\n" + component)

@@ -31,7 +31,9 @@ class ReportPatchTest(unittest.TestCase):
             self.assertEqual(players.read_text().count("function AmpPlaytimeReport("), 1)
             self.assertIn("Z.players.recoverPlaytime", players.read_text())
             self.assertIn("ampCreditDays(t,n)", players.read_text())
-            self.assertIn(card, players.read_text())
+            self.assertIn("fe=We(i.total_playtime_secs);", players.read_text())
+            for label in ("sessionCount", "avgSession"):
+                self.assertIn(f'r(`players.detail.{label}`)+" (observed)"', players.read_text())
             self.assertIn("'Recovered'", players.read_text())
             before = (common.read_bytes(), players.read_bytes())
             self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)

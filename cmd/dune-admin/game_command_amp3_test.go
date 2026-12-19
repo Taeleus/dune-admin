@@ -24,6 +24,12 @@ func TestAMP3GameCommandSubmission(t *testing.T) {
 		t.Fatal("ambiguous output accepted")
 	}
 	e.err = errors.New("exit 1")
+	for _, diagnostic := range []string{"AMP 3 broker registration not found", "AMP 3 broker discovery ambiguous"} {
+		e.out = diagnostic
+		if err := submitAMP3GameCommand(c, e, fields); err == nil || !strings.Contains(err.Error(), "no command sent") {
+			t.Fatalf("unexpected discovery error: %v", err)
+		}
+	}
 	e.out = "operator command token not configured"
 	if err := submitAMP3GameCommand(c, e, fields); err == nil || !strings.Contains(err.Error(), "token not configured") {
 		t.Fatalf("missing token error: %v", err)

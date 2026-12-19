@@ -56,6 +56,12 @@ func submitAMP3GameCommand(c *ampControl, exec Executor, fields map[string]any) 
 	}
 	out, err := exec.Exec(c.amp3MonitorCommand("broker-command", "game", base64.StdEncoding.EncodeToString(data)))
 	if err != nil {
+		if strings.Contains(out, "AMP 3 broker registration not found") {
+			return fmt.Errorf("AMP 3 game broker not found on EPMD ports 4369 or 4569, no command sent")
+		}
+		if strings.Contains(out, "AMP 3 broker discovery ambiguous") {
+			return fmt.Errorf("AMP 3 game broker registered on multiple EPMD ports, no command sent")
+		}
 		if strings.Contains(out, "operator command token not configured") {
 			return fmt.Errorf("AMP 3 command disabled: operator command token not configured")
 		}

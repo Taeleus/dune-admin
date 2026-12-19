@@ -177,6 +177,25 @@ and hostname verification remain enabled. AMP 3 monitoring uses the standard
 log directory inside the selected container; arbitrary log paths are not
 accepted by the helper.
 
+## AMP 3 broker discovery
+
+Inside the selected shard the helper checks the bundled epmd registry on
+4369 and 4569 for the exact rabbit-game or rabbit-admin node. An empty
+registry or a CLI-only registration is ignored. A missing or ambiguous
+target stops delivery before publishing. The helper never retries a
+command on another port.
+
+After upgrading, check both nodes as the dashboard user (adjust the
+selector if pinned to an explicit shard).
+
+```sh
+sudo -n -H -u amp /usr/local/libexec/dune-admin-amp3-monitor amp3-shard-auto broker-ping game
+sudo -n -H -u amp /usr/local/libexec/dune-admin-amp3-monitor amp3-shard-auto broker-ping admin
+```
+
+A successful ping verifies CLI connectivity, not game delivery. Check
+inventory before retrying failed kits. Manual override resends all items.
+
 ## Broker authentication
 
 The upstream direct AMQP notification publisher requires a valid broker

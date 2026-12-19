@@ -131,6 +131,19 @@ esac
         pin.unlink()
         self.assertNotEqual(query().returncode, 0)
 
+    def mock_epmd(self, mq, game="4369", admin="4569"):
+        epmd = mq / "opt/erlang/lib/erlang/erts-fixture/bin/epmd"
+        epmd.write_text(f"""#!/bin/sh
+test "$*" = "-port $ERL_EPMD_PORT -names" || exit 2
+if read -r unexpected; then exit 3; fi
+echo "name rabbitmqcli-443-rabbit at port 50000"
+echo "name rabbit-game-other at port 25670"
+case "$2" in {game}) echo "name rabbit-game at port 25672" ;; esac
+case "$2" in {admin}) echo "name rabbit-admin at port 25673" ;; esac
+exit 0
+""")
+        epmd.chmod(0o755)
+
     def test_broker_diagnostics_are_fixed_and_scoped(self):
         self.stub("id", "echo 999")
         self.stub("podman", 'test "$1" = exec || exit 1; shift 2; exec "$@"')
@@ -138,6 +151,7 @@ esac
         world = self.root / "world"
         mq = world / "extracted" / "mq"
         (mq / "opt/erlang/lib/erlang/erts-fixture/bin").mkdir(parents=True)
+        self.mock_epmd(mq)
         cli = mq / "opt/rabbitmq/sbin"
         cli.mkdir(parents=True)
         for broker in ("game", "admin"):
@@ -161,8 +175,9 @@ esac
                 result = query(action, broker)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 home = world / "runtime" / f"mq-{broker}-home"
+                port = 4369 if broker == "game" else 4569
                 self.assertEqual(result.stdout.strip(),
-                                 f"{home}|4569|-n rabbit-{broker}@localhost -t 10 {command}")
+                                 f"{home}|{port}|-n rabbit-{broker}@localhost -t 10 {command}")
         for args in (("broker-ping", "other"), ("broker-ping", "game", "eval"),
                      ("broker-exchanges", "../admin"), ("eval", "game")):
             self.assertNotEqual(query(*args).returncode, 0)
@@ -175,12 +190,13 @@ esac
         world = self.root / "world"
         mq = world / "extracted" / "mq"
         (mq / "opt/erlang/lib/erlang/erts-fixture/bin").mkdir(parents=True)
+        self.mock_epmd(mq)
         cli = mq / "opt/rabbitmq/sbin"
         cli.mkdir(parents=True)
         (world / "runtime/mq-game-home").mkdir(parents=True)
         captured = self.root / "captured"
         ctl = cli / "rabbitmqctl"
-        ctl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "' + str(captured) + '"\n')
+        ctl.write_text('#!/bin/sh\ntest "$ERL_EPMD_PORT" = 4369 || exit 2\nprintf "%s\\n" "$@" > "' + str(captured) + '"\n')
         ctl.chmod(0o755)
         script = self.copy_script("monitor.sh", {
             "PATH=/usr/bin:/bin": f"PATH={self.bin}:/usr/bin:/bin",
@@ -240,7 +256,17 @@ esac
         ):
             self.assertNotEqual(command(payload).returncode, 0)
             self.assertFalse(captured.exists())
-        for payload in (generic,
+        stone = {"ServerCommand": "AddItemToInventory", "PlayerId": player,
+                 "ItemName": "Stone", "Quantity": 1, "Durability": 1}
+        for registration, message in (("none", "registration not found"),
+                                      ("4369|4569", "discovery ambiguous")):
+            self.mock_epmd(mq, game=registration)
+            result = command(stone)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(captured.exists())
+        self.mock_epmd(mq, admin="4369")
+        for payload in (stone, generic,
                         {"ServerCommand": "KickPlayer", "PlayerId": player},
                         {"ServerCommand": "AwardXP", "PlayerId": player, "Category": "Combat", "Experience": 10},
                         {"ServerCommand": "SpawnVehicleAt", "PlayerId": player, "ClassName": "fixture", "X": 1, "Y": 2, "Z": 3, "Persistent": 0}):

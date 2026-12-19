@@ -92,8 +92,32 @@ case "$1" in
             [ -d "$HOME" ] || exit 1
             export LD_LIBRARY_PATH="$m/lib:$m/usr/lib:$m/usr/local/lib:$m/opt/openssl/lib"
             export ERL_LIBS="$m/opt/rabbitmq/plugins"
-            export ERL_EPMD_PORT=4569
             export PATH="$erts_bin:$m/opt/erlang/lib/erlang/bin:$m/opt/rabbitmq/sbin:$m/opt/erlang/bin:$m/opt/openssl/bin:/usr/local/bin:/usr/bin:/bin"
+            # AMP may leave an old EPMD running after a restart. Select by
+            # registration, never by an open port or by replaying a command.
+            # Keep stdin for the command envelope or teleport token.
+            selected=
+            for port in 4369 4569; do
+                names=$(ERL_EPMD_PORT="$port" "$erts_bin/epmd" -port "$port" -names </dev/null 2>&1) || continue
+                while IFS= read -r line; do
+                    case "$line" in
+                        "name rabbit-$broker at port "[0-9]*)
+                            if [ -n "$selected" ]; then
+                                echo "AMP 3 broker discovery ambiguous" >&2
+                                exit 1
+                            fi
+                            selected=$port
+                            ;;
+                    esac
+                done <<NODES
+$names
+NODES
+            done
+            if [ -z "$selected" ]; then
+                echo "AMP 3 broker registration not found" >&2
+                exit 1
+            fi
+            export ERL_EPMD_PORT="$selected"
             case "$action" in
                 broker-ping) exec "$m/opt/rabbitmq/sbin/rabbitmq-diagnostics" -n "rabbit-$broker@localhost" -t 10 ping ;;
                 broker-exchanges) exec "$m/opt/rabbitmq/sbin/rabbitmqctl" -n "rabbit-$broker@localhost" -t 10 list_exchanges name type ;;

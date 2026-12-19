@@ -9,7 +9,7 @@ import (
 // mapCalibration holds per-map world-coordinate bounds used by the Live Map
 // to project Unreal cm coordinates onto the map image.
 type mapCalibration struct {
-	Affine *[6]float64     `json:"affine,omitempty"`
+	Affine *[6]float64 `json:"affine,omitempty"`
 	MapKey string      `json:"map_key"`
 	MinX   float64     `json:"min_x"`
 	MaxX   float64     `json:"max_x"`

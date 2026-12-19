@@ -18,6 +18,7 @@ type playerStats struct {
 	CharXP            int64  `json:"char_xp"`
 	SkillPoints       int    `json:"skill_points"`
 	TotalPlaytimeSecs int64  `json:"total_playtime_secs"`
+	RecoveredSecs     int64  `json:"recovered_secs"`
 	SessionCount      int64  `json:"session_count"`
 	AvgSessionSecs    int64  `json:"avg_session_secs"`
 	LastSeen          any    `json:"last_seen"`
@@ -36,6 +37,7 @@ func buildPlayerStats(pg playerPgStats, sess sessionStats) playerStats {
 		CharXP:            pg.CharXP,
 		SkillPoints:       pg.SkillPoints,
 		TotalPlaytimeSecs: sess.TotalPlaytimeSecs,
+		RecoveredSecs:     sess.RecoveredSecs,
 		SessionCount:      sess.SessionCount,
 		AvgSessionSecs:    sess.AvgSessionSecs,
 		LastSeen:          pg.LastSeen,

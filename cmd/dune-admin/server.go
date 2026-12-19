@@ -172,6 +172,7 @@ func buildMux() *http.ServeMux {
 	handleAPI(mux, "GET /api/v1/players/specs", capPlayersRead, handleGetSpecs)
 	handleAPI(mux, "GET /api/v1/players/summary", capPlayersRead, handleGetPlayerSummary)
 	handleAPI(mux, "GET /api/v1/players/playtime-report", capPlayersRead, handlePlaytimeReport)
+	handleAPI(mux, "POST /api/v1/players/playtime-recovery", capConfigWrite, handlePlaytimeRecovery)
 	handleAPI(mux, "GET /api/v1/players/faction-trends", capPlayersRead, handleGetFactionTrends)
 	handleAPI(mux, "GET /api/v1/players/templates", capPlayersRead, handleGetTemplates)
 	handleAPI(mux, "GET /api/v1/players/{id}/inventory", capPlayersRead, handleGetInventory)

@@ -8,8 +8,7 @@ hints, and keeps XP/economy snapshots on their five-minute schedule.
 - Confirmed elapsed seconds are persisted in the existing duration_secs
   column, including for open sessions. A graceful stop seals the confirmed
   spans. A later development startup can reconcile a checkpoint after an
-  abrupt stop without charging a long outage. No game database writes or
-  new dashboard DB columns are required.
+  abrupt stop without charging a long outage. Recovery data lives in separate dashboard tables. The game database is unchanged.
 - Positive-duration spans, including active checkpoints, contribute to
   total and average. Unknown/zero-duration records remain in history but
   are excluded from measured session counts and averages.
@@ -47,7 +46,7 @@ Before stable promotion, verify on an AMP 3 development installation:
 The original completed history is retained; a separate, backed-up operator
 review is required before any repair of old zero or duplicate records.
 
-## Read-only playtime report
+## Playtime report and reversible recovery
 
 In the AMP preview open Players → Server Overview → Playtime report.
 Select 7, 30 or 90 rolling days and use Refresh for a new observation.
@@ -61,8 +60,29 @@ over the same window. Anonymous AMP IDs are never mapped to characters.
   online snapshots no more than 330 seconds apart. One snapshot alone
   contributes no time. An unobserved disconnect can still inflate an
   estimate, and missed polls can reduce it. Zero rows earn no time.
-- Projected combines those two durations. Server totals sum account
-  seconds before displaying whole minutes. Existing Players cards still
-  show all-time stored durations, and no history or tracker is modified.
+- Projected includes Recorded, Recovered and any remaining Extra estimate.
+  Server totals sum account seconds before displaying whole minutes.
 - Snapshot retention and collection outages limit coverage. Review
   estimates against dated connection records before any manual repair.
+
+### Apply and undo
+
+Opening the report makes no changes. With configuration write access,
+review the proposed intervals and select Apply estimates to credit the
+displayed window for all affected accounts on the selected server. The
+report omits the last minute to allow live checkpoints to settle. Refresh
+if the preview is over 15 minutes old or the underlying intervals changed.
+
+The server recomputes the intervals within a write transaction and checks
+their digest before saving a batch in playtime_recoveries and its intervals
+in playtime_credits. Already credited seconds are excluded. Recovery history
+lists all batches, including undone ones. Undo batch removes that batch
+from totals across all dates without erasing its audit trail. After source
+snapshots expire a new preview may no longer reproduce an undone batch.
+
+Player and server lifetime totals include applied estimates. Session counts
+and averages use only measured spans. The history API marks estimates with
+recovered=true. The AMP chart splits time at UTC midnight and rounds once
+per day. Neither action rewrites play_sessions or changes AMP statistics.
+Older builds may be ineligible for downgrade under the existing updater
+compatibility policy. Use Undo batch to reverse a recovery on this build.

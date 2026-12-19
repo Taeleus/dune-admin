@@ -17,6 +17,7 @@ var globalSessionDB *sql.DB
 
 type sessionStats struct {
 	TotalPlaytimeSecs int64 `json:"total_playtime_secs"`
+	RecoveredSecs     int64 `json:"recovered_secs"`
 	SessionCount      int64 `json:"session_count"`
 	AvgSessionSecs    int64 `json:"avg_session_secs"`
 }
@@ -51,6 +52,17 @@ func initSessionSchema(db *sql.DB) error {
 			started_at    TEXT    NOT NULL,
 			ended_at      TEXT,
 			duration_secs INTEGER
+		);
+		CREATE TABLE IF NOT EXISTS playtime_recoveries (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+			from_ts INTEGER NOT NULL, until_ts INTEGER NOT NULL,
+			applied_at INTEGER NOT NULL, undone_at INTEGER, digest TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS playtime_credits (
+			batch_id INTEGER NOT NULL REFERENCES playtime_recoveries(id) ON DELETE CASCADE,
+			account_id INTEGER NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL CHECK(hi>lo),
+			PRIMARY KEY(batch_id,account_id,lo)
 		);
 		CREATE INDEX IF NOT EXISTS idx_ps_account ON play_sessions(account_id);
 		CREATE TABLE IF NOT EXISTS stat_snapshots (
@@ -106,16 +118,20 @@ func getSessionStats(ctx context.Context, db *sql.DB, serverID int, accountID in
 		SELECT
 			COALESCE(SUM(duration_secs), 0),
 			COUNT(*),
-			COALESCE(AVG(duration_secs), 0.0)
+			COALESCE(AVG(duration_secs), 0.0),
+			(SELECT coalesce(sum(p.hi-p.lo),0) FROM playtime_credits p
+			 JOIN playtime_recoveries b ON b.id=p.batch_id
+			 WHERE b.server_id=?1 AND p.account_id=?2 AND b.undone_at IS NULL)
 		FROM play_sessions
-		WHERE server_id = ? AND account_id = ? AND duration_secs > 0
+		WHERE server_id = ?1 AND account_id = ?2 AND duration_secs > 0
 	`, serverID, accountID)
 
 	var stats sessionStats
 	var avg float64
-	if err := row.Scan(&stats.TotalPlaytimeSecs, &stats.SessionCount, &avg); err != nil {
+	if err := row.Scan(&stats.TotalPlaytimeSecs, &stats.SessionCount, &avg, &stats.RecoveredSecs); err != nil {
 		return sessionStats{}, fmt.Errorf("get session stats for account %d: %w", accountID, err)
 	}
+	stats.TotalPlaytimeSecs += stats.RecoveredSecs
 	stats.AvgSessionSecs = int64(avg)
 	return stats, nil
 }
@@ -180,6 +196,7 @@ type sessionRecord struct {
 	EndedAt      string `json:"ended_at"`
 	DurationSecs int64  `json:"duration_secs"`
 	Active       bool   `json:"active,omitempty"`
+	Recovered    bool   `json:"recovered,omitempty"`
 }
 
 func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID int64, limit int) ([]sessionRecord, error) {
@@ -187,12 +204,17 @@ func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID 
 	// LIMIT keeps the cap on the most recent rows — a plain ASC LIMIT would
 	// permanently return the oldest rows once the account exceeds the cap.
 	rows, err := db.QueryContext(ctx, `
-		SELECT started_at, ended_at, duration_secs FROM (
-			SELECT started_at, ended_at, COALESCE(duration_secs, 0) AS duration_secs
+		SELECT started_at, ended_at, duration_secs, recovered FROM (
+			SELECT started_at, ended_at, COALESCE(duration_secs, 0) AS duration_secs, 0 AS recovered
 			FROM play_sessions
-			WHERE server_id = ? AND account_id = ? AND (ended_at IS NOT NULL OR duration_secs IS NOT NULL)
+			WHERE server_id = ?1 AND account_id = ?2 AND (ended_at IS NOT NULL OR duration_secs IS NOT NULL)
+			UNION ALL
+			SELECT strftime('%Y-%m-%dT%H:%M:%SZ',p.lo,'unixepoch'),
+			       strftime('%Y-%m-%dT%H:%M:%SZ',p.hi,'unixepoch'), p.hi-p.lo, 1
+			FROM playtime_credits p JOIN playtime_recoveries b ON b.id=p.batch_id
+			WHERE b.server_id=?1 AND p.account_id=?2 AND b.undone_at IS NULL
 			ORDER BY started_at DESC
-			LIMIT ?
+			LIMIT ?3
 		) ORDER BY started_at ASC
 	`, serverID, accountID, limit)
 	if err != nil {
@@ -204,7 +226,7 @@ func getSessionHistory(ctx context.Context, db *sql.DB, serverID int, accountID 
 	for rows.Next() {
 		var r sessionRecord
 		var end sql.NullString
-		if err := rows.Scan(&r.StartedAt, &end, &r.DurationSecs); err != nil {
+		if err := rows.Scan(&r.StartedAt, &end, &r.DurationSecs, &r.Recovered); err != nil {
 			return nil, fmt.Errorf("scan session record: %w", err)
 		}
 		r.EndedAt = end.String
@@ -491,7 +513,11 @@ type activityPoint struct {
 func getServerPlaytimeSecs(ctx context.Context, db *sql.DB, serverID int) (int64, error) {
 	var total int64
 	row := db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(duration_secs), 0) FROM play_sessions WHERE server_id = ? AND duration_secs > 0`,
+		`SELECT COALESCE(SUM(duration_secs), 0) +
+		 (SELECT coalesce(sum(p.hi-p.lo),0) FROM playtime_credits p
+		  JOIN playtime_recoveries b ON b.id=p.batch_id
+		  WHERE b.server_id=?1 AND b.undone_at IS NULL)
+		 FROM play_sessions WHERE server_id = ?1 AND duration_secs > 0`,
 		serverID)
 	if err := row.Scan(&total); err != nil {
 		return 0, fmt.Errorf("server playtime: %w", err)

@@ -18,11 +18,18 @@ class ReportPatchTest(unittest.TestCase):
             players.write_text('const graph={children:[(0,$.jsxs)(X,{children:[(0,$.jsx)(q,'
                                '{children:t(`players.dashboard.activityTrend`,{days:n.trend_days})})]})]};'
                                'function vt(){return Z.players.summary()}')
+            with players.open("a") as file:
+                file.write("const props={onRefresh:d,loading:i};fe=We(i.total_playtime_secs);"
+                           "let e=n.started_at.slice(0,10);t.set(e,(t.get(e)??0)+Math.round(n.duration_secs/60));"
+                           "let bucket={minutes:t.get(a)??0};")
             cmd = [sys.executable, str(PATCH), tmp]
             subprocess.run(cmd, check=True)
             self.assertIn("players/playtime-report?days=", common.read_text())
             self.assertIn("Z.players.playtimeReport", players.read_text())
             self.assertEqual(players.read_text().count("function AmpPlaytimeReport("), 1)
+            self.assertIn("Z.players.recoverPlaytime", players.read_text())
+            self.assertIn("ampCreditDays(t,n)", players.read_text())
+            self.assertIn("i.recovered_secs", players.read_text())
             before = (common.read_bytes(), players.read_bytes())
             self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
             self.assertEqual(before, (common.read_bytes(), players.read_bytes()))

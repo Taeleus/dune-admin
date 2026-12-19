@@ -418,6 +418,7 @@ export type BlueprintRow = {
   name?: string
 }
 export type MapCalibration = {
+  affine?: number[]
   map_key: string
   min_x: number
   max_x: number

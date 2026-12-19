@@ -52,6 +52,13 @@ MAP_EDITS = (
 
 # The same picker drives player and landmark calibration.
 CITY_EDITS = (
+    (b'Z=K.useMemo(()=>E(V),[V])', b'Z=K.useMemo(()=>r===`Arrakeen`||r===`HarkoVillage`?fitCity(V,We):E(V),[V,We,r])', 1),
+    (b'flipX:e.flip_x,flipY:e.flip_y', b'flipX:e.flip_x,flipY:e.flip_y,affine:e.affine', 1),
+    (b'flip_x:!!Z.flipX,flip_y:!!Z.flipY', b'flip_x:!!Z.flipX,flip_y:!!Z.flipY,affine:Z.affine', 1),
+    (b'[s,c]=w(e.x,e.y,r)', b'[s,c]=r.affine?projectCity(e.x,e.y,r.affine):w(e.x,e.y,r)', 1),
+    (b'st=ot?`minX:', b'st=ot?.affine?`City alignment fitted`:ot?`minX:', 1),
+    (b'V.length>=2&&!Z', b'V.length>=(cityMap?3:2)&&!Z', 1),
+    (b'children:e(`liveMap.calibCannotSolve`)', b'children:cityMap?`Spread the landmarks and clicks into a wider triangle.`:e(`liveMap.calibCannotSolve`)', 1),
     (b'$=b.filter(e=>e.type===`player`)',
      b'cityMap=r===`Arrakeen`||r===`HarkoVillage`,$=K.useMemo(()=>cityMap?xe.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)).map((p,id)=>({id,x:p.x,y:p.y,name:`${p.label||p.type} (${Math.round(p.x)}, ${Math.round(p.y)})`})).sort((a,b)=>a.name.localeCompare(b.name)):b.filter(e=>e.type===`player`),[cityMap,xe,b])', 1),
     (b'Math.hypot(e.wx-r,e.wy-i)<5e4',
@@ -61,7 +68,7 @@ CITY_EDITS = (
     (b'rt=()=>{re([]),J(!1),oe(',
      b'rt=()=>{re([]),J(!1),cityMap||oe(', 1),
     (b'e(`liveMap.calibActive`)',
-     b'(cityMap?`Choose a landmark and click its real location on the image. Repeat with a second landmark far away on both axes. Check the preview before saving.`:e(`liveMap.calibActive`))', 1),
+     b'(cityMap?`Choose three landmarks forming a wide triangle. Click each actual location on the image. Check a fourth marker before saving.`:e(`liveMap.calibActive`))', 1),
     (b'e(`liveMap.calibNoPlayer`)',
      b'(cityMap?`Waiting for city landmarks. If none appear, check the map data connection.`:e(`liveMap.calibNoPlayer`))', 2),
     (b'e(`liveMap.calibPickPlayer`)',
@@ -94,6 +101,11 @@ def patch(dist: Path) -> None:
             raise ValueError(f"expected {expected} Live Map fragment {before!r}, found {matches}")
         target = next(p for p, data in modules.items() if before in data)
         modules[target] = modules[target].replace(before, after, expected)
+
+    helper = Path(__file__).resolve().parents[2] / "web/src/tabs/LiveMapTab/cityCalibration.js"
+    city_js = helper.read_bytes().replace(b"export function ", b"function ")
+    live = next(p for p, data in modules.items() if b"fitCity(V,We)" in data)
+    modules[live] += b"\n" + city_js
 
     # The Go server serves /assets/ with immutable cache headers. Vite's
     # lazy chunks can import the entry module and each other, so namespace

@@ -162,6 +162,13 @@ func handlePutMapCalibration(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
+	if c.Affine != nil {
+		m := c.Affine
+		if (mapKey != "HarkoVillage" && mapKey != "Arrakeen") || m[0]*m[4] == m[1]*m[3] {
+			jsonErr(w, errors.New("invalid city calibration"), http.StatusBadRequest)
+			return
+		}
+	}
 	c.MapKey = mapKey
 	serverID := storeScopeFromCtx(r)
 	if err := saveMapCalibration(globalStore, serverID, c); err != nil {

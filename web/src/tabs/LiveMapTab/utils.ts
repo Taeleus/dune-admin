@@ -1,3 +1,4 @@
+import { projectCity } from './cityCalibration'
 import { atomWithStorage } from 'jotai/utils'
 import type { Bounds, CalibPoint } from './types'
 import { TYPE_MERGE_KEY, IMG_W, IMG_H, HEATMAP_TO_FILTER, DD_ROWS, DD_COLS } from './constants'
@@ -45,6 +46,7 @@ export const deepDesertSector = (x: number, y: number, cfg: Bounds): string => {
 }
 
 export const worldToLatLng = (x: number, y: number, cfg: Bounds): [number, number] => {
+  if (cfg.affine) return projectCity(x, y, cfg.affine)
   const normX = (x - cfg.minX) / (cfg.maxX - cfg.minX)
   const normY = (y - cfg.minY) / (cfg.maxY - cfg.minY)
   const fracX = clamp01(cfg.flipX ? 1 - normX : normX)

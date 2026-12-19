@@ -179,3 +179,23 @@ func TestCityCalibrationKeys(t *testing.T) {
 		t.Fatal("unexpected calibration allow-list")
 	}
 }
+
+func TestCityCalibrationAffine(t *testing.T) {
+	db := openTestCalibStore(t)
+	seedServer(t, db, 1)
+	if err := initMapCalibrationSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"Arrakeen", "HarkoVillage"} {
+		m := [6]float64{0, -0.0001, 0.5, 0.0002, 0, 0.2}
+		for _, a := range []*[6]float64{&m, nil} {
+			if err := saveMapCalibration(db, 1, mapCalibration{MapKey: key, Affine: a}); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := loadMapCalibration(db, 1, key)
+			if err != nil || !ok || (got.Affine == nil) != (a == nil) || (a != nil && *got.Affine != m) {
+				t.Fatalf("%s: got %+v, %v", key, got, err)
+			}
+		}
+	}
+}

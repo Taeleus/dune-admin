@@ -1,4 +1,5 @@
 export type Bounds = {
+  affine?: number[]
   minX: number
   maxX: number
   minY: number

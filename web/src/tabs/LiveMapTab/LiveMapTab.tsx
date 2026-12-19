@@ -1,3 +1,4 @@
+import { fitCity } from './cityCalibration'
 import * as React from 'react'
 import { useAtom } from 'jotai'
 import { useTranslation } from 'react-i18next'
@@ -75,9 +76,10 @@ export const LiveMapTab: React.FC = () => {
   const [allPlayers, setAllPlayers] = React.useState<Player[]>([])
   const [teleporting, setTeleporting] = React.useState(false)
 
+  const cityMap = mapKey === 'HarkoVillage' || mapKey === 'Arrakeen'
   const baseCfg = MAPS.find((m) => m.key === mapKey) ?? MAPS[0]
   // Live preview of the solved transform from the current points (unsaved).
-  const previewBounds = React.useMemo(() => solveBounds(calibPoints), [calibPoints])
+  const previewBounds = React.useMemo(() => cityMap ? fitCity(calibPoints, baseCfg) : solveBounds(calibPoints), [calibPoints, cityMap, baseCfg])
   const effCfg: MapCfg = React.useMemo(
     () => {
       const override = (calibrating && previewBounds) ? previewBounds : calibOverride[mapKey]
@@ -164,7 +166,7 @@ export const LiveMapTab: React.FC = () => {
       .then((c) => {
         setCalibOverride((prev) => ({
           ...prev,
-          [mapKey]: { minX: c.min_x, maxX: c.max_x, minY: c.min_y, maxY: c.max_y, flipX: c.flip_x, flipY: c.flip_y },
+          [mapKey]: { minX: c.min_x, maxX: c.max_x, minY: c.min_y, maxY: c.max_y, flipX: c.flip_x, flipY: c.flip_y, affine: c.affine },
         }))
       })
       .catch(() => { /* 404 or unavailable = no saved calibration, use constants */ })
@@ -174,7 +176,6 @@ export const LiveMapTab: React.FC = () => {
   const vehicleCount = markers.filter((m) => m.type === 'vehicle').length
   const baseCount = markers.filter((m) => m.type === 'base').length
 
-  const cityMap = mapKey === 'HarkoVillage' || mapKey === 'Arrakeen'
   const anchors = React.useMemo(() => cityMap
     ? spawns.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
       .map((p, id) => ({
@@ -277,7 +278,7 @@ export const LiveMapTab: React.FC = () => {
       await api.map.calibration.save(mapKey, {
         min_x: previewBounds.minX, max_x: previewBounds.maxX,
         min_y: previewBounds.minY, max_y: previewBounds.maxY,
-        flip_x: !!previewBounds.flipX, flip_y: !!previewBounds.flipY,
+        flip_x: !!previewBounds.flipX, flip_y: !!previewBounds.flipY, affine: previewBounds.affine,
       })
       setCalibOverride((c) => ({ ...c, [mapKey]: previewBounds }))
       setCalibDirty(false)
@@ -315,7 +316,7 @@ export const LiveMapTab: React.FC = () => {
   }
 
   const _solvedB = previewBounds ?? calibOverride[mapKey]
-  const solvedStr = _solvedB
+  const solvedStr = _solvedB?.affine ? 'City alignment fitted' : _solvedB
     ? `minX: ${Math.round(_solvedB.minX)}, maxX: ${Math.round(_solvedB.maxX)}, minY: ${Math.round(_solvedB.minY)}, maxY: ${Math.round(_solvedB.maxY)}, flipY: ${!!_solvedB.flipY}`
     : ''
 
@@ -556,7 +557,7 @@ export const LiveMapTab: React.FC = () => {
 
       {calibrating && (
         <div className="shrink-0 rounded-[var(--radius)] border border-border bg-surface px-3 py-2 text-xs flex flex-col gap-2">
-          <div className="text-accent">{cityMap ? 'Choose a landmark and click its real location on the image. Repeat with a second landmark far away on both axes. Check the preview before saving.' : t('liveMap.calibActive')}</div>
+          <div className="text-accent">{cityMap ? 'Choose three landmarks forming a wide triangle. Click each actual location on the image. Check a fourth marker before saving.' : t('liveMap.calibActive')}</div>
 
           {anchors.length === 0 && (
             <div className="text-danger">{cityMap ? 'Waiting for city landmarks. If none appear, check the map data connection.' : t('liveMap.calibNoPlayer')}</div>
@@ -619,8 +620,8 @@ export const LiveMapTab: React.FC = () => {
           )}
 
           {solvedStr && <div className="font-mono text-foreground break-all">{solvedStr}</div>}
-          {calibPoints.length >= 2 && !previewBounds && (
-            <div className="text-danger">{t('liveMap.calibCannotSolve')}</div>
+          {calibPoints.length >= (cityMap ? 3 : 2) && !previewBounds && (
+            <div className="text-danger">{cityMap ? 'Spread the landmarks and clicks into a wider triangle.' : t('liveMap.calibCannotSolve')}</div>
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">

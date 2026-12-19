@@ -36,6 +36,7 @@ class PatchTests(unittest.TestCase):
         )
         self.lazy = self.assets / "LiveMapTab-ghi.js"
         self.lazy.write_text('import {entry} from "./index-def.js"; export {entry};function render(){let n=t(`players:write`),[r,o]=K.useState(`HaggaBasin`),we=K.useRef(``),Y=K.useRef(!1);we.current=``,o(t),Se([]);let Ge=(t,n)=>W.map.markers(t,n).then(e=>{Y.current||(D(e),L(new Date().toLocaleTimeString()))}).catch(t=>{Y.current||(t instanceof ee&&t.status===404?N(!0):D([]))});Promise.resolve().then(e=>{d(e),v(e.length>0?e[0]:null)}).catch(()=>{d([]),v(null)});e?.spawnFile&&we.current!==r&&(we.current=r,fetch(url).then(e=>e.json()).then(e=>Se(e.spawns)).catch(()=>Se([])));return {url:ce(`map-data/${Q.image}`)}}' + """
+function preview(){let Z=K.useMemo(()=>E(V),[V]),st=ot?`minX: 0`:``,[s,c]=w(e.x,e.y,r);return [{flipX:e.flip_x,flipY:e.flip_y},{flip_x:!!Z.flipX,flip_y:!!Z.flipY},V.length>=2&&!Z,{children:e(`liveMap.calibCannotSolve`)}]}
 function calibrate(r,xe,b,K){let $=b.filter(e=>e.type===`player`);return $}
 function pick(){if(Math.hypot(e.wx-r,e.wy-i)<5e4)return;re(e=>[...e,{fracYup:t/M}]),J(!0);let rt=()=>{re([]),J(!1),oe(e=>e)};return [e(`liveMap.calibActive`),e(`liveMap.calibNoPlayer`),e(`liveMap.calibNoPlayer`),e(`liveMap.calibPickPlayer`),e(`liveMap.calibTooClose`),e(`liveMap.calibAnchorLabel`),e(`liveMap.calibAnchorLabel`),e(`liveMap.calibAnchorSingle`,{name:$[0].name})]}
 """)
@@ -78,6 +79,20 @@ function pick(){if(Math.hypot(e.wx-r,e.wy-i)<5e4)return;re(e=>[...e,{fracYup:t/M
         self.assertIn('we.current===r&&Se(e.spawns)', lazy.read_text())
         self.assertIn('cityMap?2000:5e4', lazy.read_text())
         self.assertIn('re([]),le(``),J(!1),o(t)', lazy.read_text())
+        helper = lazy.read_text().split("function fitCity(")[1]
+        subprocess.run(["node", "-e", "function fitCity(" + helper + """
+const assert = require("assert");
+const points = [[0,0],[10000,0],[0,5000],[5000,2500]].map(([wx,wy]) => ({
+  wx, wy, fracX: .8 - wy/10000, fracYup: .1 + wx/20000 + wy/50000
+}));
+assert.equal(fitCity(points.slice(0,2),{}),null);
+assert.equal(fitCity(points.slice(1),{}),null);
+for (const set of [points.slice(0,3),points]) {
+  const fit = JSON.parse(JSON.stringify(fitCity(set,{})));
+  const [lat,lng] = projectCity(5000,2500,fit.affine);
+  assert(Math.abs(lat/4096 - .4)<1e-9 && Math.abs(lng/4096 - .55)<1e-9);
+}
+"""], check=True)
         script = lazy.read_text().split("function calibrate")[1].split("function pick")[0]
         subprocess.run(["node", "-e", "function calibrate" + script + """
 const assert = require("assert");

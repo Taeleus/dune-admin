@@ -19,7 +19,9 @@ class ReportPatchTest(unittest.TestCase):
                                '{children:t(`players.dashboard.activityTrend`,{days:n.trend_days})})]})]};'
                                'function vt(){return Z.players.summary()}')
             with players.open("a") as file:
-                file.write("const props={onRefresh:d,loading:i};fe=We(i.total_playtime_secs);"
+                card = ("fe=We(i.total_playtime_secs);r(`players.detail.sessionCount`);"
+                        "r(`players.detail.avgSession`);")
+                file.write("const props={onRefresh:d,loading:i};" + card +
                            "let e=n.started_at.slice(0,10);t.set(e,(t.get(e)??0)+Math.round(n.duration_secs/60));"
                            "let bucket={minutes:t.get(a)??0};")
             cmd = [sys.executable, str(PATCH), tmp]
@@ -29,7 +31,8 @@ class ReportPatchTest(unittest.TestCase):
             self.assertEqual(players.read_text().count("function AmpPlaytimeReport("), 1)
             self.assertIn("Z.players.recoverPlaytime", players.read_text())
             self.assertIn("ampCreditDays(t,n)", players.read_text())
-            self.assertIn("i.recovered_secs", players.read_text())
+            self.assertIn(card, players.read_text())
+            self.assertIn("'Recovered'", players.read_text())
             before = (common.read_bytes(), players.read_bytes())
             self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
             self.assertEqual(before, (common.read_bytes(), players.read_bytes()))

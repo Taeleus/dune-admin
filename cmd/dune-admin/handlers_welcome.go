@@ -268,7 +268,8 @@ func handlePutWelcomeConfig(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} map[string]string
 // @Router /api/v1/welcome-package/grants [get]
 func handleGetWelcomeGrants(w http.ResponseWriter, r *http.Request) {
-	if welcomeStoreDB == nil {
+	store := resolveWelcomeStore(serverFromCtx(r))
+	if store == nil {
 		jsonErr(w, fmt.Errorf("welcome package store not available"), http.StatusServiceUnavailable)
 		return
 	}
@@ -278,7 +279,7 @@ func handleGetWelcomeGrants(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	rows, err := welcomeStoreDB.listGrants(limit)
+	rows, err := store.listGrants(limit)
 	if err != nil {
 		componentLog("welcome").Error().Err(err).Msg("list welcome grants failed")
 		jsonErr(w, fmt.Errorf("internal error"), http.StatusInternalServerError)
@@ -297,6 +298,7 @@ func handleGetWelcomeGrants(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} map[string]string
 // @Router /api/v1/welcome-package/retry [post]
 func handleRetryWelcomeGrant(w http.ResponseWriter, r *http.Request) {
+	store := resolveWelcomeStore(serverFromCtx(r))
 	var req struct {
 		FlsID          string `json:"fls_id"`
 		PackageVersion string `json:"package_version"`
@@ -306,7 +308,7 @@ func handleRetryWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	if welcomeStoreDB == nil {
+	if store == nil {
 		jsonErr(w, fmt.Errorf("welcome package store not available"), http.StatusServiceUnavailable)
 		return
 	}
@@ -314,7 +316,7 @@ func handleRetryWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("fls_id and package_version required"), http.StatusBadRequest)
 		return
 	}
-	n, err := welcomeStoreDB.deleteFailed(req.FlsID, req.PackageVersion, req.AccountID)
+	n, err := store.deleteFailed(req.FlsID, req.PackageVersion, req.AccountID)
 	if err != nil {
 		jsonErr(w, err, http.StatusInternalServerError)
 		return
@@ -332,6 +334,7 @@ func handleRetryWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} map[string]string
 // @Router /api/v1/welcome-package/revoke [post]
 func handleRevokeWelcomeGrant(w http.ResponseWriter, r *http.Request) {
+	store := resolveWelcomeStore(serverFromCtx(r))
 	var req struct {
 		FlsID          string `json:"fls_id"`
 		PackageVersion string `json:"package_version"`
@@ -341,7 +344,7 @@ func handleRevokeWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	if welcomeStoreDB == nil {
+	if store == nil {
 		jsonErr(w, fmt.Errorf("welcome package store not available"), http.StatusServiceUnavailable)
 		return
 	}
@@ -349,7 +352,7 @@ func handleRevokeWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("fls_id and package_version required"), http.StatusBadRequest)
 		return
 	}
-	n, err := welcomeStoreDB.deleteGrant(req.FlsID, req.PackageVersion, req.AccountID)
+	n, err := store.deleteGrant(req.FlsID, req.PackageVersion, req.AccountID)
 	if err != nil {
 		jsonErr(w, err, http.StatusInternalServerError)
 		return
@@ -368,6 +371,7 @@ func handleRevokeWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} map[string]string
 // @Router /api/v1/welcome-package/override [post]
 func handleOverrideWelcomeGrant(w http.ResponseWriter, r *http.Request) {
+	store := resolveWelcomeStore(serverFromCtx(r))
 	var req struct {
 		AccountID      int64  `json:"account_id"`
 		PackageVersion string `json:"package_version"`
@@ -400,11 +404,14 @@ func handleOverrideWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("database not connected"), http.StatusServiceUnavailable)
 		return
 	}
-	if welcomeStoreDB == nil {
+	if store == nil {
 		jsonErr(w, fmt.Errorf("welcome package store not available"), http.StatusServiceUnavailable)
 		return
 	}
 
+	if !authorizeWelcomeDelivery(w, r) {
+		return
+	}
 	acc, err := cmdFetchWelcomeAccount(r.Context(), db, req.AccountID)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
@@ -417,10 +424,8 @@ func handleOverrideWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := overrideGrantToAccount(r.Context(), acc, pkg.Version, pkg.Items, welcomeScanDeps{
-		grant: func(ctx context.Context, pawnID int64, flsID string, items []welcomePackageItem) ([]string, error) {
-			return welcomeGrantViaGiveItems(ctx, db, pawnID, flsID, items)
-		},
-		store: welcomeStoreDB,
+		grant: welcomeDelivery(db, controlFromCtx(r), executorFromCtx(r)),
+		store: store,
 	}); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
@@ -436,7 +441,8 @@ func handleOverrideWelcomeGrant(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} map[string]string
 // @Router /api/v1/welcome-package/run [post]
 func handleRunWelcomePackage(w http.ResponseWriter, r *http.Request) {
-	if welcomeStoreDB == nil {
+	store := resolveWelcomeStore(serverFromCtx(r))
+	if store == nil {
 		jsonErr(w, fmt.Errorf("welcome package store not available"), http.StatusServiceUnavailable)
 		return
 	}
@@ -447,18 +453,21 @@ func handleRunWelcomePackage(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("no active package selected"), http.StatusBadRequest)
 		return
 	}
+	if !authorizeWelcomeDelivery(w, r) {
+		return
+	}
 	var totalGranted, totalFailed, totalSkipped int
 	for _, pkg := range activePkgs {
 		if err := validateWelcomeItems(pkg.Items); err != nil {
 			jsonErr(w, fmt.Errorf("package %q: %w", pkg.Version, err), http.StatusBadRequest)
 			return
 		}
-		g, f, s, err := welcomePackageScanOnce(context.Background(), pkg.Version, pkg.Items, welcomeScanDeps{
-			listAccounts: listWelcomeOnlineAccounts,
-			grant: func(ctx context.Context, pawnID int64, flsID string, items []welcomePackageItem) ([]string, error) {
-				return welcomeGrantViaGiveItems(ctx, db, pawnID, flsID, items)
+		g, f, s, err := welcomePackageScanOnce(r.Context(), pkg.Version, pkg.Items, welcomeScanDeps{
+			listAccounts: func(ctx context.Context) ([]welcomeAccount, error) {
+				return cmdListWelcomeOnlineAccounts(ctx, db)
 			},
-			store: welcomeStoreDB,
+			grant: welcomeDelivery(db, controlFromCtx(r), executorFromCtx(r)),
+			store: store,
 		})
 		if err != nil {
 			jsonErr(w, err, http.StatusInternalServerError)

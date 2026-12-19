@@ -93,10 +93,25 @@ func welcomePackageScanOnce(ctx context.Context, version string, items []welcome
 	return granted, failed, skipped, nil
 }
 
+// Scanner, Run Now and manual overrides can race before the ledger is
+// updated. Claim only the in-flight operation, never a permanent grant.
+var welcomeInFlight sync.Map
+
+type welcomeGrantKey struct {
+	server  int
+	account int64
+	version string
+}
+
 func grantItemsToAccount(ctx context.Context, acc welcomeAccount, version string, items []welcomePackageItem, deps welcomeScanDeps) (granted, failed, skipped int, err error) {
 	if len(items) == 0 {
 		return 0, 0, 0, nil
 	}
+	key := welcomeGrantKey{deps.store.serverID, acc.AccountID, version}
+	if _, busy := welcomeInFlight.LoadOrStore(key, true); busy {
+		return 0, 0, 1, nil
+	}
+	defer welcomeInFlight.Delete(key)
 	exists, existsErr := deps.store.grantExists(acc.FlsID, version, acc.AccountID)
 	if existsErr != nil {
 		return 0, 0, 0, existsErr
@@ -114,7 +129,9 @@ func grantItemsToAccount(ctx context.Context, acc welcomeAccount, version string
 			"items skipped: "+strings.Join(skippedItems, "; "))
 		return 0, 1, 0, nil
 	}
-	_ = deps.store.insertGranted(acc.FlsID, version, acc.AccountID, acc.CharacterName)
+	if err := deps.store.insertGranted(acc.FlsID, version, acc.AccountID, acc.CharacterName); err != nil {
+		return 0, 0, 0, fmt.Errorf("grant submitted but history failed, verify inventory: %w", err)
+	}
 	return 1, 0, 0, nil
 }
 
@@ -130,6 +147,11 @@ func overrideGrantToAccount(ctx context.Context, acc welcomeAccount, version str
 	if len(items) == 0 {
 		return fmt.Errorf("package %q has no items", version)
 	}
+	key := welcomeGrantKey{deps.store.serverID, acc.AccountID, version}
+	if _, busy := welcomeInFlight.LoadOrStore(key, true); busy {
+		return fmt.Errorf("a grant for this player and package is already running")
+	}
+	defer welcomeInFlight.Delete(key)
 	skippedItems, grantErr := deps.grant(ctx, acc.PawnID, acc.FlsID, items)
 	if grantErr != nil {
 		_ = deps.store.insertFailed(acc.FlsID, version, acc.AccountID, acc.CharacterName, grantErr.Error())
@@ -140,7 +162,9 @@ func overrideGrantToAccount(ctx context.Context, acc welcomeAccount, version str
 		_ = deps.store.insertFailed(acc.FlsID, version, acc.AccountID, acc.CharacterName, reason)
 		return fmt.Errorf("%s", reason)
 	}
-	_ = deps.store.insertGranted(acc.FlsID, version, acc.AccountID, acc.CharacterName)
+	if err := deps.store.insertGranted(acc.FlsID, version, acc.AccountID, acc.CharacterName); err != nil {
+		return fmt.Errorf("grant submitted but history failed, verify inventory: %w", err)
+	}
 	return nil
 }
 
@@ -416,10 +440,10 @@ func welcomePackageScanTick(ctx context.Context, sc *ServerContext, store *welco
 		componentLog("welcome").Error().Err(err).Msg("list online accounts failed")
 		return
 	}
-	if pkgActive {
-		runWelcomePackageGrants(ctx, rt, online, store, func(ctx context.Context, pawnID int64, flsID string, items []welcomePackageItem) ([]string, error) {
-			return welcomeGrantViaGiveItems(ctx, pool, pawnID, flsID, items)
-		})
+	if pkgActive && sc != nil {
+		if c, ok := sc.Control.(*ampControl); !ok || !c.isAMP3() || authEnabled(loadedConfig) {
+			runWelcomePackageGrants(ctx, rt, online, store, welcomeDelivery(pool, sc.Control, sc.Executor))
+		}
 	}
 	if presenceActive {
 		runPresenceWhispers(ctx, rt, online, motdActive, regionActive)

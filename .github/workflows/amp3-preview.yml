@@ -47,6 +47,7 @@ jobs:
           python3 .github/scripts/test-amp3-recovery.py
           python3 .github/scripts/test-amp3-updater.py
           python3 .github/scripts/test-amp3-basemap.py
+          python3 .github/scripts/test-amp3-playtime.py
       - run: make fmt-check
       - run: make vet
       - run: make test-race
@@ -56,6 +57,7 @@ jobs:
         run: |
           curl -fsSL -o /tmp/dune-admin-web-dist.tar.gz "https://github.com/Icehunter/dune-admin/releases/download/v$(cat VERSION)/dune-admin-web-dist.tar.gz"
           tar -xzf /tmp/dune-admin-web-dist.tar.gz -C cmd/dune-admin
+          python3 .github/scripts/patch-amp3-playtime.py cmd/dune-admin/dist
           python3 .github/scripts/patch-amp3-basemap.py cmd/dune-admin/dist
           install -m 0644 deploy/amp3/update-widget.js cmd/dune-admin/dist/amp3-update-widget.js
           install -m 0644 deploy/amp3/update-widget.css cmd/dune-admin/dist/amp3-update-widget.css

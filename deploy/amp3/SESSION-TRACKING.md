@@ -46,3 +46,23 @@ Before stable promotion, verify on an AMP 3 development installation:
 
 The original completed history is retained; a separate, backed-up operator
 review is required before any repair of old zero or duplicate records.
+
+## Read-only playtime report
+
+In the AMP preview open Players → Server Overview → Playtime report.
+Select 7, 30 or 90 rolling days and use Refresh for a new observation.
+GET /api/v1/players/playtime-report?days=7 uses the same server selection
+and player-read capability as the dashboard. Compare with one AMP server
+over the same window. Anonymous AMP IDs are never mapped to characters.
+
+- Recorded is the union of positive session checkpoints in the window.
+  Overlap removed shows time that a simple sum would count twice.
+- Extra estimate covers only time outside that union, between adjacent
+  online snapshots no more than 330 seconds apart. One snapshot alone
+  contributes no time. An unobserved disconnect can still inflate an
+  estimate, and missed polls can reduce it. Zero rows earn no time.
+- Projected combines those two durations. Server totals sum account
+  seconds before displaying whole minutes. Existing Players cards still
+  show all-time stored durations, and no history or tracker is modified.
+- Snapshot retention and collection outages limit coverage. Review
+  estimates against dated connection records before any manual repair.
